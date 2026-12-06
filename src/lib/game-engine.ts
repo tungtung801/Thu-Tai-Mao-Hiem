@@ -15,7 +15,7 @@ import {
   getQuestion,
   getQuestionsPerRound,
   isPlayByRound,
-  isRoundTransition,
+  MAX_DRAWS_PER_TURN,
   nextPlayer,
   rollAnswerPoints,
   rollTrapPenalty,
@@ -96,7 +96,7 @@ export function startGame(room: Room, players: Player[]): EngineResult {
       extra_turn_player_id: null,
       turn_number: room.turn_number + 1,
       turns_completed: 0,
-      deck: createShuffledDeck(),
+      deck: createShuffledDeck(ordered.length),
       last_card: null,
       run_points: 0,
       reveal_at: null,
@@ -158,18 +158,16 @@ function advance(
   const reachedMaxRounds = roundMode && nextTurnsCompleted >= maxTurns
   const finished = !next || !atLeastOneTileLeft || reachedMaxRounds
 
-  const completedRound = roundMode && !finished && nextTurnsCompleted > 0 && nextTurnsCompleted % perRound === 0
-    ? Math.floor(nextTurnsCompleted / perRound)
-    : null
-  const isNewRoundFreeMode = !roundMode && !finished && nextTurnsCompleted > 0 && nextTurnsCompleted % perRound === 0
+  const isNewRound = !finished && nextTurnsCompleted > 0 && nextTurnsCompleted % perRound === 0
+  const nextRoundNum = roundMode && isNewRound ? Math.floor(nextTurnsCompleted / perRound) + 1 : null
 
-  // Quy tắc Khiên: chỉ tồn tại theo vòng — sang vòng mới thì reset Khiên
+  // Quy tắc Khiên: chỉ tồn tại theo vòng — sang vòng mới thì reset Khiên & xáo lại bộ bài mới
   const mergedPatches = new Map<string, PlayerPatch>()
   for (const patch of opts.patches ?? []) {
     mergedPatches.set(patch.id, { ...patch })
   }
   let anyShieldReset = false
-  if (isNewRoundFreeMode) {
+  if (isNewRound) {
     for (const pl of ordered) {
       const existingPatch = mergedPatches.get(pl.id)
       const currentBuffs = existingPatch?.buffs ?? pl.buffs
@@ -182,15 +180,15 @@ function advance(
   }
 
   const finishMsg = !atLeastOneTileLeft
-    ? '🏁 Đã mở hết ô số — xem bảng xếp hạng!'
-    : '🏁 Đã hoàn thành đủ số vòng chơi — xem bảng xếp hạng!'
-  const transitionMsg = completedRound
-    ? `🎉 Hoàn thành Round ${completedRound}/${room.total_rounds}! Đang chờ Host bắt đầu Round ${completedRound + 1}...`
+    ? 'Đã mở hết ô số — xem bảng xếp hạng!'
+    : 'Đã hoàn thành đủ số vòng chơi — xem bảng xếp hạng!'
+  const newRoundMsg = nextRoundNum
+    ? `Bắt đầu Round ${nextRoundNum}/${room.total_rounds}!`
     : null
-  const finalNoticeText = transitionMsg
-    ? transitionMsg
+  const finalNoticeText = newRoundMsg
+    ? newRoundMsg
     : anyShieldReset
-      ? `${opts.noticeText} • 🔄 Sang vòng mới: đã reset Khiên.`
+      ? `${opts.noticeText} • Sang vòng mới: đã reset Khiên.`
       : opts.noticeText
 
   return {
@@ -198,7 +196,7 @@ function advance(
       current_turn_player_id: finished ? null : next?.id ?? null,
       turn_phase: finished ? 'game_over' : 'selecting_tile',
       status: finished ? 'finished' : room.status,
-      active_tile_id: completedRound ? -completedRound : null,
+      active_tile_id: null,
       pending_default_points: 0,
       correct_index: null,
       last_choice: null,
@@ -210,17 +208,17 @@ function advance(
       turn_started_at: nowIso(),
       reveal_at: null,
       last_card: opts.card ?? null,
-      ...(opts.deck ? { deck: opts.deck } : {}),
+      ...(isNewRound ? { deck: createShuffledDeck(ordered.length) } : opts.deck ? { deck: opts.deck } : {}),
       ...(finished
         ? notice(finishMsg, 'gold')
-        : notice(finalNoticeText, completedRound ? 'gold' : opts.tone)),
+        : notice(finalNoticeText, nextRoundNum ? 'gold' : opts.tone)),
       ...opts.room,
     },
     players: Array.from(mergedPatches.values()),
     log: opts.log ?? {
-      action: completedRound ? 'round_complete' : 'turn',
+      action: nextRoundNum ? 'new_round' : 'turn',
       message: finished ? finishMsg : finalNoticeText,
-      tone: completedRound ? 'gold' : opts.tone,
+      tone: nextRoundNum ? 'gold' : opts.tone,
     },
   }
 }
@@ -231,9 +229,6 @@ function advance(
 
 export function pickTile(room: Room, players: Player[], actorId: string, tileId: number): EngineResult {
   guard(room, actorId, 'selecting_tile')
-  if (isRoundTransition(room)) {
-    throw new IllegalMove('Đang chờ chủ phòng bắt đầu Round tiếp theo.')
-  }
   if (room.opened_tiles.includes(tileId)) throw new IllegalMove('Ô này đã được mở rồi.')
   const question = getQuestion(room, tileId)
   if (!question) throw new IllegalMove('Ô số không tồn tại.')
@@ -431,6 +426,7 @@ export function chooseRisky(room: Room, players: Player[], actorId: string): Eng
     turn_phase: 'drawing_card',
     run_points: startingRoundPoints,
     last_choice: 'risky',
+    last_card: null,
   }
   return executeDraw(nextRoom, players, actorId)
 }
@@ -444,7 +440,14 @@ function executeDraw(room: Room, players: Player[], actorId: string): EngineResu
   const me = playerById(players, actorId)
   if (!me) throw new IllegalMove('Không tìm thấy người chơi.')
 
-  const { card, remainingDeck, reshuffled } = drawFromDeck(room.deck)
+  const prevDraws = room.last_card?.drawCount ?? 0
+  if (prevDraws >= MAX_DRAWS_PER_TURN) {
+    throw new IllegalMove(`Bạn đã rút đủ tối đa ${MAX_DRAWS_PER_TURN} lần trong lượt này — hãy chốt điểm!`)
+  }
+  const nextDrawCount = prevDraws + 1
+
+  const { card, remainingDeck, reshuffled } = drawFromDeck(room.deck, players.length)
+  card.drawCount = nextDrawCount
   const prevPoints = room.run_points
   let roundPoints = prevPoints
   let text = ''
@@ -619,39 +622,6 @@ export function chooseStealTarget(
 /* ------------------------------------------------------------------ *
  * 5. Owner controls
  * ------------------------------------------------------------------ */
-
-/** Host confirms advancing from Round Transition screen into the next Round. */
-export function startNextRound(room: Room, players: Player[]): EngineResult {
-  if (!isRoundTransition(room)) {
-    throw new IllegalMove('Phòng hiện không ở màn hình chuyển Round.')
-  }
-  const finishedRound = Math.abs(room.active_tile_id as number)
-  const nextRound = finishedRound + 1
-  const ordered = [...players].sort((a, b) => a.turn_order - b.turn_order)
-  const shieldResetPatches: PlayerPatch[] = []
-  for (const pl of ordered) {
-    if (countBuff(pl.buffs, 'shield') > 0) {
-      shieldResetPatches.push({ id: pl.id, buffs: pl.buffs.filter((b) => b !== 'shield') })
-    }
-  }
-  return {
-    room: {
-      active_tile_id: null,
-      turn_phase: 'selecting_tile',
-      last_card: null,
-      reveal_at: null,
-      turn_number: room.turn_number + 1,
-      turn_started_at: nowIso(),
-      ...notice(`🚀 Host đã bắt đầu Round ${nextRound}/${room.total_rounds}!`, 'gold'),
-    },
-    players: shieldResetPatches,
-    log: {
-      action: 'next_round',
-      message: `🚀 Host bắt đầu Round ${nextRound}/${room.total_rounds}`,
-      tone: 'gold',
-    },
-  }
-}
 
 export function forceNextTurn(room: Room, players: Player[]): EngineResult {
   const ordered = [...players].sort((a, b) => a.turn_order - b.turn_order)

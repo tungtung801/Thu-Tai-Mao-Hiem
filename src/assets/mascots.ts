@@ -85,8 +85,6 @@ import gameCardBtnDrawPlain from './game-card-btn-draw-plain.png'
 import gameCardBtnBank from './game-card-btn-bank.png'
 import gameCardBtnContinue from './game-card-btn-continue.png'
 import gameShieldMini from './game-shield-mini.png'
-import roundTransitionHost from './round-transition-host.webp'
-import roundTransitionPlayer from './round-transition-player.webp'
 
 export const mascots = {
   kitten,
@@ -171,6 +169,4 @@ export const mascots = {
   gameCardBtnBank,
   gameCardBtnContinue,
   gameShieldMini,
-  roundTransitionHost,
-  roundTransitionPlayer,
 }

@@ -66,9 +66,13 @@ export interface DrawnCard {
   /** Name of the player who drew this card (survives turn advance on bomb) */
   playerName?: string
   blocked?: boolean
+  /** 1-based draw count in the current turn (max 3 per turn) */
+  drawCount?: number
   note?: string
   at: number
 }
+
+export const MAX_DRAWS_PER_TURN = 3
 
 export interface Player {
   id: string
@@ -194,22 +198,55 @@ export function rollCardValue(): number {
 }
 
 /**
- * Build a fresh 20-card deck and shuffle it uniformly with Fisher-Yates:
- *  - 11 × points (1–9, weighted so 1–5 are common and 6–9 rarer)
- *  -  2 × double (Buff ×2)
- *  -  4 × trapHalf (Bẫy -1..5)
- *  -  3 × trapZero (Bom nổ)
+ * Compute dynamic deck composition from player count:
+ *   N = clamp(playerCount + 10, 20, 50)
+ *   - Buff x2 (10%), Khiên (5%), Bẫy 1-5 (10%), Chia đôi (5%), Bom (15%)
+ *   - Remainder goes to Lá Điểm 1-9 (55% target) so total === N exactly.
+ * Verified:
+ *   10 players -> N=20: Điểm 11, Buff 2, Khiên 1, Bẫy 2, Chia đôi 1, Bom 3
+ *   20 players -> N=30: Điểm 17, Buff 3, Khiên 2, Bẫy 3, Chia đôi 1, Bom 4
+ *   30 players -> N=40: Điểm 22, Buff 4, Khiên 2, Bẫy 4, Chia đôi 2, Bom 6
  */
-export function createShuffledDeck(): DeckCard[] {
+export function getDeckComposition(playerCount = 10): Record<DeckCard['kind'], number> {
+  const n = Math.max(20, Math.min(50, Math.floor(playerCount) + 10))
+  const doubleCount = Math.round(n * 0.1)
+  const shieldCount = Math.round(n * 0.05)
+  const trapHalfCount = Math.round(n * 0.1)
+  const halveCount = Math.floor(n * 0.05)
+  const trapZeroCount = Math.floor(n * 0.15)
+  const pointsCount = Math.max(1, n - (doubleCount + shieldCount + trapHalfCount + halveCount + trapZeroCount))
+  return {
+    points: pointsCount,
+    double: doubleCount,
+    shield: shieldCount,
+    trapHalf: trapHalfCount,
+    halve: halveCount,
+    trapZero: trapZeroCount,
+  }
+}
+
+/** Build a fresh dynamically-sized deck and shuffle it uniformly with Fisher-Yates. */
+export function createShuffledDeck(playerCount = 10): DeckCard[] {
+  const counts = getDeckComposition(playerCount)
   const cards: DeckCard[] = []
   for (const kind of CARD_ORDER) {
-    const count = CARD_META[kind].deckCount
+    if (
+      kind !== 'points' &&
+      kind !== 'double' &&
+      kind !== 'shield' &&
+      kind !== 'trapHalf' &&
+      kind !== 'halve' &&
+      kind !== 'trapZero'
+    ) {
+      continue
+    }
+    const count = counts[kind] ?? 0
     for (let i = 0; i < count; i += 1) {
       if (kind === 'points') {
         cards.push({ kind: 'points', value: rollCardValue() })
       } else if (kind === 'trapHalf') {
         cards.push({ kind: 'trapHalf', value: rollTrapPenalty() })
-      } else if (kind === 'double' || kind === 'shield' || kind === 'halve' || kind === 'trapZero') {
+      } else {
         cards.push({ kind })
       }
     }
@@ -232,14 +269,14 @@ export function normalizeDeck(raw: unknown): DeckCard[] {
   return valid
 }
 
-/** Draw the top card from a finite deck (auto-reshuffling a fresh 20-card deck if empty). */
-export function drawFromDeck(currentDeck: DeckCard[] | undefined): {
+/** Draw the top card from a finite deck (auto-reshuffling a fresh deck sized to playerCount if empty). */
+export function drawFromDeck(currentDeck: DeckCard[] | undefined, playerCount = 10): {
   card: DrawnCard
   remainingDeck: DeckCard[]
   reshuffled: boolean
 } {
   const hasCards = Array.isArray(currentDeck) && currentDeck.length > 0
-  const source = hasCards ? [...currentDeck] : createShuffledDeck()
+  const source = hasCards ? [...currentDeck] : createShuffledDeck(playerCount)
   const picked = source.shift() as DeckCard
   const meta = CARD_META[picked.kind]
   const card: DrawnCard = {
@@ -343,42 +380,13 @@ export const getQuestionsPerRound = (
 }
 
 /**
- * Round transition pause state: encoded as negative `active_tile_id` (-completedRound)
- * while `turn_phase === 'selecting_tile'` so it requires zero DB CHECK constraint migrations.
- */
-export const isRoundTransition = (
-  room: Pick<Room, 'status' | 'turn_phase' | 'active_tile_id'>,
-): boolean =>
-  room.status === 'playing' &&
-  room.turn_phase === 'selecting_tile' &&
-  typeof room.active_tile_id === 'number' &&
-  room.active_tile_id < 0
-
-/** The 1-based round number that just finished when in round transition. */
-export const completedRoundNumber = (
-  room: Pick<Room, 'active_tile_id' | 'turns_completed' | 'questions_json' | 'team_count'>,
-  playerCount?: number,
-): number => {
-  if (typeof room.active_tile_id === 'number' && room.active_tile_id < 0) {
-    return Math.abs(room.active_tile_id)
-  }
-  const perRound = getQuestionsPerRound(room, playerCount)
-  return Math.max(1, Math.floor((room.turns_completed ?? 0) / perRound))
-}
-
-/**
  * Accurate 1-based round number:
- * Advances from Round R to Round R+1 strictly after answering all N configured questions
- * in Round R (and stays at R during the Round Transition screen until Host starts R+1).
+ * Advances from Round R to Round R+1 strictly after answering all N configured questions in Round R.
  */
 export const roundNumber = (
-  room: Pick<Room, 'total_rounds' | 'turns_completed' | 'team_count' | 'questions_json' | 'active_tile_id' | 'status' | 'turn_phase'>,
+  room: Pick<Room, 'total_rounds' | 'turns_completed' | 'team_count' | 'questions_json'>,
   playerCount?: number,
 ) => {
-  if (isRoundTransition(room)) {
-    const done = Math.abs(room.active_tile_id as number)
-    return room.total_rounds > 0 ? Math.min(room.total_rounds, done) : done
-  }
   const perRound = getQuestionsPerRound(room, playerCount)
   const completed = Math.max(0, room.turns_completed ?? 0)
   const current = Math.floor(completed / perRound) + 1

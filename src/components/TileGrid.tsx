@@ -7,6 +7,7 @@ import { Lock } from './Icons'
  */
 export function TileGrid({
   total,
+  tileIds,
   opened,
   activeTile,
   canPick,
@@ -15,6 +16,7 @@ export function TileGrid({
   columns = 6,
 }: {
   total: number
+  tileIds?: number[]
   opened: number[]
   activeTile: number | null
   canPick: boolean
@@ -23,12 +25,13 @@ export function TileGrid({
   columns?: number
 }) {
   const openSet = new Set(opened)
+  const tiles = tileIds ?? Array.from({ length: total }, (_, i) => i + 1)
   return (
     <div
       className="grid gap-1.5 sm:gap-2"
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
-      {Array.from({ length: total }, (_, i) => i + 1).map((tile) => {
+      {tiles.map((tile) => {
         const isOpen = openSet.has(tile)
         const isActive = activeTile === tile
         const live = canPick && !isOpen && !loading

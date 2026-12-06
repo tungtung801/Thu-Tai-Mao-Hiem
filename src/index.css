@@ -704,39 +704,37 @@
   text-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
-/* Ocean-blue circular shield aura around Team Card (persists until consumed or new round) */
-@keyframes shieldCirclePulse {
+/* Blue luminous flare aura behind Player Card when Shield is active (no ring, no spinner) */
+@keyframes shieldBlueFlare {
   0%, 100% {
-    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.9), 0 0 22px 4px rgba(14, 165, 233, 0.78), inset 0 0 18px rgba(56, 189, 248, 0.45);
-    transform: scale(1);
-    opacity: 0.95;
+    opacity: 0.72;
+    transform: scale(0.97);
+    filter: blur(11px);
   }
   50% {
-    box-shadow: 0 0 0 5px rgba(125, 211, 252, 1), 0 0 32px 8px rgba(2, 132, 199, 0.95), inset 0 0 24px rgba(125, 211, 252, 0.62);
-    transform: scale(1.03);
     opacity: 1;
+    transform: scale(1.06);
+    filter: blur(15px);
   }
-}
-@keyframes shieldOrbSpin {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
 }
 .team-shield-circle {
   position: absolute;
-  inset: -6px;
-  border-radius: 9999px;
-  border: 2.5px solid #38bdf8;
+  inset: -10px;
+  border-radius: 22px;
+  border: none;
   pointer-events: none;
-  z-index: 15;
-  animation: shieldCirclePulse 2s ease-in-out infinite;
-}
-.team-shield-circle::after {
-  content: '';
-  position: absolute;
-  inset: -4px;
-  border-radius: 9999px;
-  border: 2px dashed rgba(186, 230, 253, 0.85);
-  animation: shieldOrbSpin 9s linear infinite;
+  z-index: 1;
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(125, 211, 252, 0.72) 0%,
+    rgba(56, 189, 248, 0.48) 38%,
+    rgba(14, 165, 233, 0.22) 68%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 28px 6px rgba(56, 189, 248, 0.62),
+    0 0 48px 14px rgba(14, 165, 233, 0.34);
+  animation: shieldBlueFlare 2.1s ease-in-out infinite;
 }
 
 /* =====================================================================
@@ -1043,148 +1041,4 @@
 
 .clock-urgent-text-fast {
   animation: clockUrgentFlash 0.42s ease-in-out infinite;
-}
-
-/* =====================================================================
- * Round Transition Screens (100% faithful to Host & Player HTML mockups)
- * ===================================================================== */
-.rt-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  overflow: hidden;
-  font-family: Inter, system-ui, Arial, sans-serif;
-}
-
-.rt-stage {
-  position: relative;
-  width: 100vw;
-  height: 100vh;
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-}
-
-.rt-hot {
-  position: absolute;
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-}
-
-.rt-btn-continue {
-  left: 31%;
-  top: 66%;
-  width: 36%;
-  height: 7.5%;
-}
-
-.rt-badge {
-  position: absolute;
-  left: 50%;
-  top: 1.2%;
-  transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 800;
-  padding: 7px 14px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.rt-timer {
-  position: absolute;
-  left: 72.5%;
-  top: 0.8%;
-  width: 11.5%;
-  height: 5.2%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #FFD93D;
-  font-weight: 900;
-  font-size: 22px;
-}
-
-.rt-wait {
-  position: absolute;
-  left: 50%;
-  bottom: 6%;
-  transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.45);
-  color: #FFD93D;
-  font-weight: 800;
-  font-size: 14px;
-  padding: 8px 16px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.rt-modal {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.65);
-  display: none;
-  place-items: center;
-  z-index: 70;
-  padding: 16px;
-}
-
-.rt-modal.open {
-  display: grid;
-}
-
-.rt-box {
-  background: #fff;
-  border-radius: 20px;
-  padding: 24px;
-  max-width: 420px;
-  width: 100%;
-  text-align: center;
-  border: 5px solid #22C55E;
-  color: #111;
-}
-
-.rt-acts {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.rt-btn {
-  border: 0;
-  border-radius: 12px;
-  padding: 14px;
-  font-size: 16px;
-  font-weight: 900;
-  cursor: pointer;
-  color: #fff;
-}
-
-.rt-go {
-  background: #22C55E;
-}
-
-.rt-cancel {
-  background: #888;
-}
-
-.rt-toast {
-  position: fixed;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  background: #111;
-  color: #fff;
-  padding: 12px 18px;
-  border-radius: 999px;
-  display: none;
-  z-index: 80;
-  font-size: 14px;
-  font-weight: 700;
-}
-
-.rt-toast.show {
-  display: block;
 }

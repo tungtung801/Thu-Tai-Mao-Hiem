@@ -2,6 +2,7 @@ interface CardActionButtonsProps {
   onDraw: () => void
   onBank: () => void
   disabled?: boolean
+  hideDraw?: boolean
   drawLabel?: string
   bankLabel?: string
   className?: string
@@ -15,13 +16,15 @@ export function CardActionButtons({
   onDraw,
   onBank,
   disabled = false,
+  hideDraw = false,
   drawLabel = 'RÚT NỮA',
   bankLabel = 'CHỐT ĐIỂM',
   className = '',
 }: CardActionButtonsProps) {
   return (
     <div className={`card-action-row ${className}`.trim()}>
-      {/* Red Glossy 3D Pill: + RÚT NỮA ✦ */}
+      {/* Red Glossy 3D Pill: + RÚT NỮA ✦ (hidden when max draws reached) */}
+      {!hideDraw ? (
       <button
         type="button"
         disabled={disabled}
@@ -63,6 +66,8 @@ export function CardActionButtons({
           </svg>
         </span>
       </button>
+
+      ) : null}
 
       {/* Green Glossy 3D Pill: ✓ CHỐT ĐIỂM */}
       <button

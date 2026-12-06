@@ -242,12 +242,20 @@ export function Modal({
   )
 }
 
+function stripToastIcons(input: string): string {
+  return input
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, '')
+    .replace(/[✓✔✕✖➜➡⬅⬆⬇]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
 export function Toast({
   text,
   tone = 'gold',
   onClose,
   action,
-  duration = 4200,
+  duration = 3950,
 }: {
   text: string | null
   tone?: 'good' | 'bad' | 'info' | 'gold'
@@ -262,6 +270,8 @@ export function Toast({
   }, [text, tone, onClose, duration])
 
   if (!text) return null
+  const cleanText = stripToastIcons(text)
+  if (!cleanText) return null
   const tones: Record<string, string> = {
     good: 'border-emerald-200 bg-gradient-to-b from-emerald-400 to-emerald-600',
     bad: 'border-rose-200 bg-gradient-to-b from-rose-400 to-rose-600',
@@ -273,7 +283,7 @@ export function Toast({
       <div
         className={`pointer-events-auto flex max-w-xl animate-pop items-center gap-2.5 rounded-2xl border-[3px] px-4 py-2.5 font-display text-[15px] font-extrabold shadow-panel ${tones[tone]}`}
       >
-        <span className="flex-1">{text}</span>
+        <span className="flex-1">{cleanText}</span>
         {action}
         {onClose ? (
           <button

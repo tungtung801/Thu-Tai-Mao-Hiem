@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useGame } from '../hooks/useGame'
 import { useCountdown } from '../hooks/useCountdown'
@@ -6,14 +6,13 @@ import { Button, Modal, Spinner, Toast, GoldPanel } from '../components/ui'
 import { TileGrid, BoardProgress } from '../components/TileGrid'
 import { Copy, Play, Trophy, Users, Home, Bolt, Refresh, Check } from '../components/Icons'
 import { clearPlayerSession, readPlayerSession, readHostSession } from '../lib/session'
-import { totalTiles, roundNumber, leaderboard, countBuff, isPlayByRound, getQuestionsPerRound, isRoundTransition, completedRoundNumber } from '../lib/game-types'
+import { totalTiles, roundNumber, leaderboard, countBuff, isPlayByRound, getQuestionsPerRound, MAX_DRAWS_PER_TURN } from '../lib/game-types'
 import { copyTextSafe, PLAYER_ID_KEY, subscribeHostLock } from '../lib/store'
 import { hasSupabase } from '../lib/supabase'
 import { sfx } from '../lib/sfx'
 import { mascots } from '../assets/mascots'
 import { LeaderboardCenterPanel, LeaderboardTop3Panel, LeaderboardCelebrationFX } from '../components/LeaderboardPanels'
 import { CardActionButtons } from '../components/CardActionButtons'
-import { RoundTransitionScreen } from '../components/RoundTransitionScreen'
 
 /* ==================================================================
  * GameRoom — Clean-Plate + 2K Sliced Mockup Sprites (Dynamic & Responsive)
@@ -57,6 +56,8 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
   const [toast, setToast] = useState<{ text: string; tone: 'good' | 'bad' | 'info' | 'gold' } | null>(null)
   const [finalOpen, setFinalOpen] = useState(false)
   const [hostLockedByOther, setHostLockedByOther] = useState(false)
+  const [newRoundPopup, setNewRoundPopup] = useState<{ round: number; total: number; perRound: number } | null>(null)
+  const prevRoundRef = useRef<number | null>(null)
   const hostTabId = useMemo(() => {
     try {
       const existing = sessionStorage.getItem('ttmh:host-tab-id')
@@ -153,6 +154,27 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
     }
   }, [room?.status])
 
+  /* Detect round transition & show clean icon-free popup announcing the new round */
+  const currentRoundValue = room && isPlayByRound(room) ? roundNumber(room, players.length) : 1
+  const currentPerRound = room ? getQuestionsPerRound(room, players.length) : 0
+  useEffect(() => {
+    if (!room || room.status !== 'playing' || !isPlayByRound(room)) {
+      prevRoundRef.current = null
+      return
+    }
+    if (prevRoundRef.current !== null && currentRoundValue > prevRoundRef.current) {
+      setNewRoundPopup({
+        round: currentRoundValue,
+        total: room.total_rounds,
+        perRound: currentPerRound,
+      })
+      const timer = window.setTimeout(() => setNewRoundPopup(null), 2600)
+      prevRoundRef.current = currentRoundValue
+      return () => window.clearTimeout(timer)
+    }
+    prevRoundRef.current = currentRoundValue
+  }, [room?.id, room?.status, room?.total_rounds, currentRoundValue, currentPerRound])
+
   const tileCount = room ? totalTiles(room) : 0
   const activeQuestion = useMemo(() => {
     if (!room || room.active_tile_id === null || room.active_tile_id < 1) return null
@@ -173,6 +195,9 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
   const canRisk = Boolean(room && myTurn && room.turn_phase === 'choosing_risk')
   const canDraw = Boolean(room && myTurn && room.turn_phase === 'drawing_card')
   const canSteal = Boolean(room && myTurn && room.turn_phase === 'stealing')
+  const drawCount = room && room.turn_phase === 'drawing_card' ? (room.last_card?.drawCount ?? 1) : 0
+  const reachedMaxDraws = Boolean(room && room.turn_phase === 'drawing_card' && drawCount >= MAX_DRAWS_PER_TURN)
+  const canDrawMore = Boolean(canDraw && !reachedMaxDraws)
 
   const isCountingDown = Boolean(
     room && room.turn_phase === 'answering' && !room.reveal_at,
@@ -193,6 +218,18 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
 
   const isClockUrgent = isCountingDown && secondsLeft <= 10
   const isClockCritical = isCountingDown && secondsLeft <= 5
+
+  /* Auto-bank points & advance turn if player reached max 3 draws and hasn't clicked Chốt điểm */
+  useEffect(() => {
+    if (!room || !reachedMaxDraws || !room.current_turn_player_id) return
+    const actor = myTurn && playerId ? playerId : mode === 'host' && isOwner ? room.current_turn_player_id : null
+    if (!actor) return
+    const delayMs = myTurn ? 4500 : 6500
+    const timer = window.setTimeout(() => {
+      void run((r, p) => api.stopRun(r, p, actor), { confirm: false })
+    }, delayMs)
+    return () => window.clearTimeout(timer)
+  }, [room?.turn_phase, room?.turn_number, room?.current_turn_player_id, reachedMaxDraws, myTurn, playerId, mode, isOwner, run, api])
 
   /* Auto-timeout when question countdown reaches 0 */
   useEffect(() => {
@@ -242,7 +279,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
     } else {
       setToast({ text: 'Hãy trả lời đúng câu hỏi trước để chốt điểm.', tone: 'info' })
     }
-  }, [playerId, busy, isWrongReveal, canRisk, canDraw, run, api])
+  }, [playerId, busy, isWrongReveal, canRisk, canDrawMore, reachedMaxDraws, run, api])
 
   const onRiskyOrDraw = useCallback(async () => {
     if (!playerId || busy) return
@@ -253,10 +290,12 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
     if (canRisk) {
       sfx.draw()
       await run((r, p) => api.chooseRisky(r, p, playerId))
-    } else if (canDraw) {
+    } else if (canDrawMore) {
       sfx.card()
       setDismissedCardId(null)
       await run((r, p) => api.drawCard(r, p, playerId))
+    } else if (reachedMaxDraws) {
+      setToast({ text: 'Đã rút đủ 3 lần trong lượt này — bắt buộc chốt điểm!', tone: 'info' })
     } else {
       setToast({ text: 'Hãy trả lời đúng trước rồi mới chọn Mạo hiểm / Rút thẻ!', tone: 'info' })
     }
@@ -406,12 +445,27 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
 
   const rewardBannerText =
     room.turn_phase === 'drawing_card'
-      ? `Đang tích lũy +${room.run_points} điểm vòng này • Rút tiếp hoặc Chốt điểm`
+      ? reachedMaxDraws
+        ? `Đã rút đủ ${MAX_DRAWS_PER_TURN}/${MAX_DRAWS_PER_TURN} lần (+${room.run_points}đ vòng này) • Bắt buộc Chốt điểm`
+        : `Lần rút ${drawCount}/${MAX_DRAWS_PER_TURN} • Đang tích lũy +${room.run_points}đ vòng này • Rút tiếp hoặc Chốt điểm`
       : room.turn_phase === 'stealing'
         ? 'Chọn 1 đối thủ để trộm điểm!'
         : null
 
   const canUseRiskOrSafe = canRisk || canDraw
+
+  const visibleTileIds = (() => {
+    if (!isPlayByRound(room)) {
+      return Array.from({ length: tileCount }, (_, i) => i + 1)
+    }
+    const perRound = getQuestionsPerRound(room, players.length)
+    const curRound = roundNumber(room, players.length)
+    const startTile = (curRound - 1) * perRound + 1
+    const endTile = Math.min(tileCount, curRound * perRound)
+    if (endTile < startTile) return []
+    return Array.from({ length: endTile - startTile + 1 }, (_, i) => startTile + i)
+  })()
+  const visibleOpenedTiles = visibleTileIds.filter((t) => room.opened_tiles.includes(t))
 
   if (mode === 'host' && isOwner && hostLockedByOther) {
     return (
@@ -437,30 +491,6 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
           </div>
         </div>
       </div>
-    )
-  }
-
-  const inRoundTransition = isRoundTransition(room)
-  if (inRoundTransition) {
-    const doneRound = completedRoundNumber(room, players.length)
-    return (
-      <RoundTransitionScreen
-        role={mode === 'host' && isOwner ? 'host' : 'player'}
-        completedRound={doneRound}
-        totalRounds={room.total_rounds}
-        questionsPerRound={getQuestionsPerRound(room, players.length)}
-        leader={ranking[0] ?? null}
-        me={me}
-        busy={busy}
-        onStartNextRound={
-          mode === 'host' && isOwner
-            ? async () => {
-                sfx.win()
-                await run((r, p) => api.startNextRound(r, p))
-              }
-            : undefined
-        }
-      />
     )
   }
 
@@ -501,7 +531,32 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               <span>Mời ({room.code})</span>
             </button>
 
-            {mode === 'host' && isOwner ? (
+            {/* Clean Icon-Free New Round Popup (visible to both Host and Player) */}
+      {newRoundPopup ? (
+        <div
+          role="dialog"
+          aria-live="assertive"
+          onClick={() => setNewRoundPopup(null)}
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-[#0d0524]/70 px-4 backdrop-blur-[3px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] animate-pop rounded-[26px] border-[3px] border-[#f8d777] bg-gradient-to-b from-[#331a6e] via-[#241152] to-[#170a38] px-6 py-7 text-center shadow-[0_0_40px_rgba(255,214,102,0.55),0_20px_50px_rgba(0,0,0,0.75)]"
+          >
+            <div className="font-display text-[13px] font-extrabold uppercase tracking-[0.18em] text-[#ffe899]">
+              CHUYỂN VÒNG CHƠI
+            </div>
+            <h2 className="mt-1.5 font-display text-[30px] font-black uppercase tracking-wide text-white drop-shadow-[0_3px_8px_rgba(0,0,0,0.6)] sm:text-[36px]">
+              BẮT ĐẦU ROUND {newRoundPopup.round}/{newRoundPopup.total}
+            </h2>
+            <p className="mt-2 text-[14.5px] font-bold text-[#e5dcff]">
+              Chuẩn bị sang {newRoundPopup.perRound} câu hỏi mới — Bộ bài đã được xáo lại.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {mode === 'host' && isOwner ? (
               <button
                 type="button"
                 onClick={() => setHostMenuOpen(true)}
@@ -570,20 +625,20 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               </span>
             </div>
 
-            {/* Live Round Sprite */}
-            <div className="relative h-[42px] w-[144px] shrink-0 sm:h-[50px] sm:w-[172px]">
-              <img
-                src={mascots.gameRoundPill}
-                alt="Vòng chơi"
-                draggable={false}
-                className="pointer-events-none h-full w-full object-contain"
-              />
-              <span className="pointer-events-none absolute left-[24%] right-[6%] top-0 bottom-0 flex items-center justify-center font-display text-[13px] font-extrabold leading-none text-white drop-shadow sm:text-[16px]">
-                {isPlayByRound(room)
-                  ? `ROUND ${roundNumber(room, players.length)}/${room.total_rounds}`
-                  : 'CHƠI TỰ DO'}
-              </span>
-            </div>
+            {/* Live Round Sprite (hidden when Play by Round is OFF) */}
+            {isPlayByRound(room) ? (
+              <div className="relative h-[42px] w-[144px] shrink-0 sm:h-[50px] sm:w-[172px]">
+                <img
+                  src={mascots.gameRoundPill}
+                  alt="Vòng chơi"
+                  draggable={false}
+                  className="pointer-events-none h-full w-full object-contain"
+                />
+                <span className="pointer-events-none absolute left-[24%] right-[6%] top-0 bottom-0 flex items-center justify-center font-display text-[13px] font-extrabold leading-none text-white drop-shadow sm:text-[16px]">
+                  ROUND {roundNumber(room, players.length)}/{room.total_rounds}
+                </span>
+              </div>
+            ) : null}
           </div>
         </div>
       </header>
@@ -1043,30 +1098,39 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-display text-[15px] font-extrabold text-[#ffea85] sm:text-[18px]">
                     {canPick
-                      ? '🎯 ĐẾN LƯỢT BẠN — CHỌN 1 Ô SỐ'
+                      ? 'ĐẾN LƯỢT BẠN — CHỌN 1 Ô SỐ'
                       : currentName
                         ? `Đang chờ ${currentName} chọn ô số…`
                         : 'Đang chờ bắt đầu lượt chọn ô số…'}
                   </span>
                   <div className="w-full sm:w-[220px]">
-                    <BoardProgress opened={room.opened_tiles} total={tileCount} />
+                    <BoardProgress opened={visibleOpenedTiles} total={visibleTileIds.length} />
                   </div>
                 </div>
 
                 <div className="max-h-[300px] overflow-y-auto py-1">
                   <TileGrid
-                    total={tileCount}
+                    total={visibleTileIds.length}
+                    tileIds={visibleTileIds}
                     opened={room.opened_tiles}
                     activeTile={room.active_tile_id}
                     canPick={canPick && !busy}
                     onPick={(tile) => void onPick(tile)}
                     loading={busy}
-                    columns={tileCount <= 12 ? 6 : 8}
+                    columns={
+                      visibleTileIds.length <= 6
+                        ? Math.max(1, visibleTileIds.length)
+                        : visibleTileIds.length <= 12
+                          ? 6
+                          : 8
+                    }
                   />
                 </div>
 
                 <p className="text-center text-[12.5px] font-bold text-[#e5dcff]/80">
-                  Đã mở {room.opened_tiles.length}/{tileCount} câu hỏi • Trả lời đúng nhận 1–3 điểm &amp; quyền chọn Mạo hiểm
+                  {isPlayByRound(room)
+                    ? `Round ${roundNumber(room, players.length)}/${room.total_rounds} • Đã mở ${visibleOpenedTiles.length}/${visibleTileIds.length} câu hỏi`
+                    : `Đã mở ${room.opened_tiles.length}/${tileCount} câu hỏi`}
                 </p>
               </div>
             ) : activeQuestion ? (
@@ -1124,20 +1188,22 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                             {activeDrawnCard?.note ?? 'Tiếp tục mạo hiểm hoặc chốt điểm ngay!'}
                           </p>
                           <div className="mt-3.5 flex w-full max-w-[360px] items-center justify-center gap-2.5 sm:gap-3">
-                            <button
-                              type="button"
-                              disabled={busy || !canDraw}
-                              onClick={() => void onRiskyOrDraw()}
-                              aria-label="Rút nữa"
-                              className="flex flex-1 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97] disabled:opacity-60"
-                            >
-                              <img
-                                src={mascots.gameCardBtnDrawDice}
-                                alt="RÚT NỮA"
-                                draggable={false}
-                                className="h-auto w-full max-w-[195px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
-                              />
-                            </button>
+                            {!reachedMaxDraws ? (
+                              <button
+                                type="button"
+                                disabled={busy || !canDrawMore}
+                                onClick={() => void onRiskyOrDraw()}
+                                aria-label="Rút nữa"
+                                className="flex flex-1 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97] disabled:opacity-60"
+                              >
+                                <img
+                                  src={mascots.gameCardBtnDrawDice}
+                                  alt="RÚT NỮA"
+                                  draggable={false}
+                                  className="h-auto w-full max-w-[195px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+                                />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               disabled={busy || !canDraw}
@@ -1197,20 +1263,22 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                             Quá đã!
                           </p>
                           <div className="mt-3.5 flex w-full max-w-[360px] items-center justify-center gap-2.5 sm:gap-3">
-                            <button
-                              type="button"
-                              disabled={busy || !canDraw}
-                              onClick={() => void onRiskyOrDraw()}
-                              aria-label="Rút nữa"
-                              className="flex flex-1 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97] disabled:opacity-60"
-                            >
-                              <img
-                                src={mascots.gameCardBtnDrawPlain}
-                                alt="RÚT NỮA"
-                                draggable={false}
-                                className="h-auto w-full max-w-[205px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
-                              />
-                            </button>
+                            {!reachedMaxDraws ? (
+                              <button
+                                type="button"
+                                disabled={busy || !canDrawMore}
+                                onClick={() => void onRiskyOrDraw()}
+                                aria-label="Rút nữa"
+                                className="flex flex-1 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97] disabled:opacity-60"
+                              >
+                                <img
+                                  src={mascots.gameCardBtnDrawPlain}
+                                  alt="RÚT NỮA"
+                                  draggable={false}
+                                  className="h-auto w-full max-w-[205px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+                                />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               disabled={busy || !canDraw}
@@ -1245,6 +1313,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                           <CardActionButtons
                             className="mt-2"
                             disabled={busy || !canDraw}
+                            hideDraw={reachedMaxDraws}
                             onDraw={() => void onRiskyOrDraw()}
                             onBank={() => {
                               if (room.last_card) setDismissedCardId(room.last_card.id)
@@ -1265,6 +1334,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                           <CardActionButtons
                             className="mt-2"
                             disabled={busy || !canDraw}
+                            hideDraw={reachedMaxDraws}
                             onDraw={() => void onRiskyOrDraw()}
                             onBank={() => {
                               if (room.last_card) setDismissedCardId(room.last_card.id)
@@ -1284,20 +1354,22 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                             Cẩn thận!
                           </p>
                           <div className="mt-3.5 flex w-full max-w-[360px] items-center justify-center gap-2.5 sm:gap-3">
-                            <button
-                              type="button"
-                              disabled={busy || !canDraw}
-                              onClick={() => void onRiskyOrDraw()}
-                              aria-label="Rút nữa"
-                              className="flex flex-1 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97] disabled:opacity-60"
-                            >
-                              <img
-                                src={mascots.gameCardBtnDrawPlus}
-                                alt="+ RÚT NỮA"
-                                draggable={false}
-                                className="h-auto w-full max-w-[205px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
-                              />
-                            </button>
+                            {!reachedMaxDraws ? (
+                              <button
+                                type="button"
+                                disabled={busy || !canDrawMore}
+                                onClick={() => void onRiskyOrDraw()}
+                                aria-label="Rút nữa"
+                                className="flex flex-1 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97] disabled:opacity-60"
+                              >
+                                <img
+                                  src={mascots.gameCardBtnDrawPlus}
+                                  alt="+ RÚT NỮA"
+                                  draggable={false}
+                                  className="h-auto w-full max-w-[205px] object-contain drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+                                />
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               disabled={busy || !canDraw}
@@ -1439,11 +1511,11 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                   <button
                     type="button"
                     onClick={() => void onRiskyOrDraw()}
-                    disabled={busy}
-                    aria-label={isWrongReveal ? 'Mạo hiểm - đã khóa' : 'Mạo hiểm rút tiếp'}
+                    disabled={busy || reachedMaxDraws}
+                    aria-label={isWrongReveal || reachedMaxDraws ? 'Mạo hiểm - đã khóa' : 'Mạo hiểm rút tiếp'}
                     className={`group relative flex items-center justify-center rounded-[18px] border-0 bg-transparent p-0 transition-all ${
-                      isWrongReveal
-                        ? 'cursor-not-allowed opacity-95'
+                      isWrongReveal || reachedMaxDraws
+                        ? 'cursor-not-allowed opacity-60 grayscale-[30%]'
                         : canUseRiskOrSafe
                           ? 'cursor-pointer scale-[1.01] drop-shadow-[0_0_20px_rgba(255,217,61,0.75)] hover:scale-[1.03]'
                           : 'cursor-pointer opacity-75 hover:opacity-90'
@@ -1451,7 +1523,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                   >
                     <img
                       src={
-                        isWrongReveal
+                        isWrongReveal || reachedMaxDraws
                           ? mascots.gameBtnRiskLocked
                           : isNoVisual
                             ? mascots.gameBtnRiskExploded
@@ -1536,8 +1608,8 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
             <button
               type="button"
               onClick={() => void onRiskyOrDraw()}
-              disabled={busy}
-              aria-label={isWrongReveal ? 'Bộ thẻ - đã khóa' : 'Rút thẻ từ bộ bài'}
+              disabled={busy || reachedMaxDraws}
+              aria-label={isWrongReveal || reachedMaxDraws ? 'Bộ thẻ - đã khóa' : 'Rút thẻ từ bộ bài'}
               className={`absolute left-[18%] top-[14%] h-[20%] w-[64%] rounded-[16px] border-0 bg-transparent transition ${
                 isWrongReveal
                   ? 'cursor-not-allowed'
@@ -1893,14 +1965,16 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
         </GoldPanel>
       </Modal>
 
-      <Toast
-        text={toast?.text ?? null}
-        tone={toast?.tone ?? 'gold'}
-        onClose={() => {
-          setToast(null)
-          clearActionError()
-        }}
-      />
+      {mode === 'host' && isOwner ? (
+        <Toast
+          text={toast?.text ?? null}
+          tone={toast?.tone ?? 'gold'}
+          onClose={() => {
+            setToast(null)
+            clearActionError()
+          }}
+        />
+      ) : null}
     </div>
   )
 }
