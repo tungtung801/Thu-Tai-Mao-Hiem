@@ -34,7 +34,7 @@ export function CatAvatar({
 export function TopBar({
   center,
   right,
-  brand = 'full',
+  brand: _brand = 'full',
 }: {
   center?: ReactNode
   right?: ReactNode

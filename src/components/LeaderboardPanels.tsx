@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { mascots } from '../assets/mascots'
-import type { PlayerRow } from '../lib/game-types'
+import type { Player } from '../lib/game-types'
 
 interface LeaderboardCenterPanelProps {
-  ranking: PlayerRow[]
+  ranking: Player[]
   roundCurrent: number
   roundTotal: number
   onReplay: () => void
@@ -224,7 +224,7 @@ export function LeaderboardCenterPanel({
 }
 
 interface LeaderboardTop3PanelProps {
-  ranking: PlayerRow[]
+  ranking: Player[]
 }
 
 export function LeaderboardTop3Panel({ ranking }: LeaderboardTop3PanelProps) {

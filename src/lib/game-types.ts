@@ -79,6 +79,8 @@ export interface Player {
   connected?: boolean
 }
 
+export type PlayerRow = Player
+
 export interface LogEntry {
   id: string
   room_id: string
