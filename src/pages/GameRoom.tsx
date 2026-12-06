@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useGame } from '../hooks/useGame'
-import { useCountdown, useElapsedClock } from '../hooks/useCountdown'
+import { useCountdown } from '../hooks/useCountdown'
 import { Button, Modal, Spinner, Toast, GoldPanel } from '../components/ui'
 import { TileGrid, BoardProgress } from '../components/TileGrid'
 import { Copy, Play, Trophy, Users, Home, Bolt, Refresh, Check } from '../components/Icons'
@@ -142,47 +142,48 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
   const isAnswerRevealed = isWrongReveal || isCorrectReveal
 
   const canAnswer = Boolean(room && myTurn && room.turn_phase === 'answering' && !room.reveal_at)
-  const canPick = Boolean(room && myTurn && room.turn_phase === 'selecting_tile')
+  const canPick = Boolean(room && room.turn_phase === 'selecting_tile' && (myTurn || (mode === 'host' && isOwner && room.current_turn_player_id)))
   const canRisk = Boolean(room && myTurn && room.turn_phase === 'choosing_risk')
   const canDraw = Boolean(room && myTurn && room.turn_phase === 'drawing_card')
   const canSteal = Boolean(room && myTurn && room.turn_phase === 'stealing')
 
   const isCountingDown = Boolean(
-    room && ((room.turn_phase === 'answering' && !room.reveal_at) || room.turn_phase === 'choosing_risk'),
+    room && room.turn_phase === 'answering' && !room.reveal_at,
   )
+  const configuredSeconds = room?.question_seconds ?? 30
   const secondsLeft = useCountdown(
     isCountingDown,
-    room?.question_seconds ?? 30,
+    configuredSeconds,
     room?.turn_started_at ?? null,
   )
-  const elapsedClock = useElapsedClock(room?.turn_started_at ?? null)
 
   const displayClock = useMemo(() => {
-    if (isCountingDown) {
-      const s = Math.max(0, secondsLeft)
-      const mm = String(Math.floor(s / 60)).padStart(2, '0')
-      const ss = String(s % 60).padStart(2, '0')
-      return `${mm}:${ss}`
-    }
-    return elapsedClock
-  }, [isCountingDown, secondsLeft, elapsedClock])
+    const s = isCountingDown ? Math.max(0, secondsLeft) : Math.max(0, configuredSeconds)
+    const mm = String(Math.floor(s / 60)).padStart(2, '0')
+    const ss = String(s % 60).padStart(2, '0')
+    return `${mm}:${ss}`
+  }, [isCountingDown, secondsLeft, configuredSeconds])
 
   const isClockUrgent = isCountingDown && secondsLeft <= 10
 
   /* Auto-timeout when question countdown reaches 0 */
   useEffect(() => {
     if (!room || room.turn_phase !== 'answering' || room.reveal_at) return
+    if (!myTurn && !(mode === 'host' && isOwner)) return
     if (secondsLeft > 0) return
+    const deadline = new Date(room.turn_started_at).getTime() + room.question_seconds * 1000
+    if (Date.now() < deadline) return
     void run((r, p) => api.timeoutQuestion(r, p), { confirm: false })
-  }, [room?.turn_phase, room?.reveal_at, room?.turn_number, secondsLeft, run, api])
+  }, [room?.turn_phase, room?.reveal_at, room?.turn_number, room?.turn_started_at, room?.question_seconds, myTurn, mode, isOwner, secondsLeft, run, api])
 
   const onPick = useCallback(
     async (tile: number) => {
-      if (!playerId || busy) return
+      const actorId = playerId ?? (mode === 'host' && isOwner ? room?.current_turn_player_id ?? null : null)
+      if (!actorId || busy) return
       sfx.click()
-      await run((r, p) => api.pickTile(r, p, playerId, tile))
+      await run((r, p) => api.pickTile(r, p, actorId, tile))
     },
-    [playerId, busy, run, api],
+    [playerId, mode, isOwner, room?.current_turn_player_id, busy, run, api],
   )
 
   const onAnswer = useCallback(
@@ -1701,18 +1702,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               >
                 Chuyển lượt tiếp theo
               </Button>
-              <Button
-                variant="cream"
-                size="md"
-                className="w-full"
-                loading={busy}
-                onClick={() => {
-                  setHostMenuOpen(false)
-                  void run((r) => api.closeTile(r))
-                }}
-              >
-                Đóng ô đang mở
-              </Button>
+
               <Button
                 variant="red"
                 size="md"

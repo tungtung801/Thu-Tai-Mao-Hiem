@@ -8,7 +8,15 @@ import {
   joinRoom,
   PLAYER_ID_KEY,
 } from '../lib/store'
-import { clearPlayerSession, readPlayerSession, savePlayerSession } from '../lib/session'
+import {
+  clearLastRoom,
+  clearPlayerSession,
+  readHostSession,
+  readLastRole,
+  readLastRoom,
+  readPlayerSession,
+  savePlayerSession,
+} from '../lib/session'
 import type { Room } from '../lib/game-types'
 import { sfx } from '../lib/sfx'
 import { mascots } from '../assets/mascots'
@@ -18,9 +26,17 @@ import { mascots } from '../assets/mascots'
  *   • Clean 2K mockup artwork: removed "| Classroom Quiz", removed
  *     browser search bar, replaced baked-in "Nhập mã lớp" with live
  *     "Nhập mã phòng" input.
+ *   • Session resume: if player or host accidentally clicked Home,
+ *     shows a prominent "↩️ Quay lại phòng XXXXXX" button.
  *   • Step 1: Enter room code (or paste invite link) & press THAM GIA.
  *   • Step 2: Mandatory player/team name modal before joining /room/:code.
  * ================================================================== */
+
+interface ResumeSession {
+  code: string
+  role: 'host' | 'player'
+  label: string
+}
 
 export default function Home() {
   const navigate = useNavigate()
@@ -37,6 +53,7 @@ export default function Home() {
   const [step, setStep] = useState<'code' | 'name'>('code')
   const [busy, setBusy] = useState(false)
   const [takenNames, setTakenNames] = useState<string[]>([])
+  const [resumeSession, setResumeSession] = useState<ResumeSession | null>(null)
   const [toast, setToast] = useState<{ text: string; tone: 'info' | 'good' | 'bad' } | null>(null)
 
   const showToast = useCallback((text: string, tone: 'info' | 'good' | 'bad' = 'info') => {
@@ -48,6 +65,55 @@ export default function Home() {
   useEffect(() => {
     return () => {
       if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    }
+  }, [])
+
+  /* Check if player or host has an active room session to resume */
+  useEffect(() => {
+    let cancelled = false
+    const lastCode = readLastRoom()
+    if (!lastCode) return
+
+    const checkResume = async () => {
+      try {
+        const found = await findRoomByCode(lastCode)
+        if (cancelled) return
+        if (!found || found.status === 'finished') {
+          clearLastRoom()
+          return
+        }
+        const preferredRole = readLastRole()
+        const hostToken = readHostSession(found.code)
+        const playerId = readPlayerSession(found.code)
+
+        if ((preferredRole === 'host' || !playerId) && hostToken && found.owner_token === hostToken) {
+          setResumeSession({ code: found.code, role: 'host', label: 'Chủ phòng' })
+          return
+        }
+
+        if (playerId) {
+          const players = await fetchPlayers(found.id)
+          if (cancelled) return
+          const me = players.find((p) => p.id === playerId)
+          if (me) {
+            setResumeSession({ code: found.code, role: 'player', label: me.name })
+            return
+          }
+          clearPlayerSession(found.code)
+        }
+
+        if (hostToken && found.owner_token === hostToken) {
+          setResumeSession({ code: found.code, role: 'host', label: 'Chủ phòng' })
+          return
+        }
+      } catch {
+        /* best effort */
+      }
+    }
+
+    void checkResume()
+    return () => {
+      cancelled = true
     }
   }, [])
 
@@ -166,6 +232,26 @@ export default function Home() {
 
         {/* Interactive Overlay Layer */}
         <div className="absolute inset-0">
+          {/* Resume active room button if player or host accidentally clicked Home */}
+          {resumeSession ? (
+            <button
+              type="button"
+              onClick={() => {
+                sfx.click()
+                navigate(
+                  resumeSession.role === 'host'
+                    ? `/host/${resumeSession.code}`
+                    : `/room/${resumeSession.code}`,
+                )
+              }}
+              className="absolute right-[19.5%] top-[0.8%] z-10 flex items-center gap-1.5 rounded-full border border-[#a7f7b4] bg-gradient-to-b from-[#5ce074] via-[#34bd52] to-[#1e963a] px-3 py-1 font-display text-[clamp(0.66rem,1vw,0.88rem)] font-extrabold text-white shadow-[0_0_16px_rgba(74,222,128,0.65)] transition hover:scale-105 hover:brightness-105 cursor-pointer"
+              title={`Quay lại phòng ${resumeSession.code} (${resumeSession.label})`}
+            >
+              <span>↩️ Quay lại phòng {resumeSession.code}</span>
+              <span className="hidden opacity-90 sm:inline">({resumeSession.label})</span>
+            </button>
+          ) : null}
+
           {/* Top-right Host / Tạo phòng button */}
           <button
             type="button"

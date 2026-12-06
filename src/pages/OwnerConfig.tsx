@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Banner, Modal, Toast } from '../components/ui'
 import { copyTextSafe, createRoom, trackOwnerRoom } from '../lib/store'
@@ -165,20 +165,7 @@ export default function OwnerConfig() {
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-    fetch('/sample-questions.json')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
-        if (cancelled || !json) return
-        const parsed = parseQuestionSet(json)
-        if (parsed.ok && parsed.data) setQuestionSet(parsed.data)
-      })
-      .catch(() => undefined)
-    return () => {
-      cancelled = true
-    }
-  }, [])
+
 
   const acceptFile = useCallback(async (file: File) => {
     setImportErrors([])
@@ -254,7 +241,7 @@ export default function OwnerConfig() {
   const readyPct = loadedCount > 0 ? 100 : 65
 
   const submit = useCallback(
-    async (startNow: boolean) => {
+    async () => {
       if (!questionSet) {
         setError('Hãy nhập bộ câu hỏi (file JSON hoặc dán JSON) trước khi tạo phòng.')
         return
@@ -275,7 +262,7 @@ export default function OwnerConfig() {
         saveHostSession(room.code, ownerToken)
         trackOwnerRoom(room.code, ownerToken)
         sfx.win()
-        navigate(startNow ? `/host/${room.code}?autostart=1` : `/host/${room.code}`)
+        navigate(`/host/${room.code}`)
       } catch (err) {
         setError((err as Error).message)
       } finally {
@@ -629,7 +616,7 @@ export default function OwnerConfig() {
                   <div className="rounded-full border border-[#df8282] bg-[#fde2e2] px-4 py-1 text-[12.5px] font-extrabold text-[#7a1f1f]">
                     {importErrors[0]}
                   </div>
-                ) : (
+                ) : loadedCount > 0 ? (
                   <button
                     type="button"
                     onClick={() => setPasteOpen(true)}
@@ -640,6 +627,14 @@ export default function OwnerConfig() {
                       <polyline points="7.5 12.5 10.7 15.5 16.8 9" stroke="#288F38" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
                     </svg>
                     <span>Đã tải: {loadedCount} câu hỏi</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPasteOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#c9b086] bg-[#fffaf0] px-3.5 py-1 text-[12.5px] font-bold text-[#6c533b] transition hover:border-[#d4891c] hover:text-[#2b1a0c]"
+                  >
+                    <span>Chưa có câu hỏi • Dán JSON hoặc tải mẫu</span>
                   </button>
                 )}
               </div>
@@ -802,7 +797,7 @@ export default function OwnerConfig() {
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void submit(false)}
+                  onClick={() => void submit()}
                   className="inline-flex h-[46px] min-w-[168px] items-center justify-center gap-2 rounded-[13px] border-2 border-[#a84d0a] px-5 font-display text-[18px] font-extrabold tracking-wide text-white transition hover:-translate-y-0.5 hover:brightness-105 active:translate-y-0.5 disabled:opacity-60"
                   style={{
                     background: 'linear-gradient(180deg, #ffc45e 0%, #f7922c 56%, #df6f15 100%)',
@@ -818,19 +813,7 @@ export default function OwnerConfig() {
                   <span>{busy ? 'ĐANG TẠO...' : 'TẠO PHÒNG'}</span>
                 </button>
 
-                {/* Bắt đầu ngay */}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void submit(true)}
-                  className="inline-flex h-[46px] min-w-[186px] items-center justify-center gap-2 rounded-[13px] border-2 border-[#166e2c] px-6 font-display text-[18.5px] font-extrabold tracking-wide text-white transition hover:-translate-y-0.5 hover:brightness-105 active:translate-y-0.5 disabled:opacity-60"
-                  style={{
-                    background: 'linear-gradient(180deg, #69e37c 0%, #34bd54 56%, #1f9b3e 100%)',
-                    boxShadow: '0 4px 0 #116626, inset 0 2px 3px rgba(255,255,255,0.6)',
-                  }}
-                >
-                  <span>Bắt đầu ngay</span>
-                </button>
+
               </div>
             </div>
           </section>
