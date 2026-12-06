@@ -1,0 +1,89 @@
+{
+  "title": "Bộ câu hỏi Thử tài mạo hiểm",
+  "questions": [
+    {
+      "id": 1,
+      "question": "Thủ đô của Việt Nam là gì?",
+      "options": ["Đà Nẵng", "Hà Nội", "Hồ Chí Minh", "Huế"],
+      "correctIndex": 1,
+      "explanation": "Hà Nội là thủ đô của Việt Nam từ năm 1010 (Thăng Long)."
+    },
+    {
+      "id": 2,
+      "question": "Con sông dài nhất Việt Nam là sông nào?",
+      "options": ["Sông Hồng", "Sông Mê Kông", "Sông Đồng Nai", "Sông Mã"],
+      "correctIndex": 0,
+      "explanation": "Sông Hồng dài 1.149 km, là con sông dài nhất chảy hoàn toàn trong lãnh thổ Việt Nam."
+    },
+    {
+      "id": 3,
+      "question": "Hành tinh nào gần Mặt Trời nhất?",
+      "options": ["Sao Kim", "Trái Đất", "Sao Thủy", "Sao Hỏa"],
+      "correctIndex": 2,
+      "explanation": "Sao Thủy (Mercury) là hành tinh gần Mặt Trời nhất."
+    },
+    {
+      "id": 4,
+      "question": "Kết quả của 7 x 8 là bao nhiêu?",
+      "options": ["54", "56", "58", "64"],
+      "correctIndex": 1,
+      "explanation": "7 x 8 = 56."
+    },
+    {
+      "id": 5,
+      "question": "Loài vật nào được gọi là 'chúa sơn lâm'?",
+      "options": ["Hổ", "Sư tử", "Gấu", "Báo"],
+      "correctIndex": 0,
+      "explanation": "Trong văn hoá Á Đông, hổ được gọi là chúa sơn lâm."
+    },
+    {
+      "id": 6,
+      "question": "Nước nào có diện tích lớn nhất thế giới?",
+      "options": ["Trung Quốc", "Canada", "Nga", "Mỹ"],
+      "correctIndex": 2,
+      "explanation": "Nga rộng khoảng 17,1 triệu km², lớn nhất thế giới."
+    },
+    {
+      "id": 7,
+      "question": "Cơ quan nào bơm máu đi khắp cơ thể?",
+      "options": ["Phổi", "Tim", "Gan", "Thận"],
+      "correctIndex": 1,
+      "explanation": "Tim là máy bơm máu của cơ thể."
+    },
+    {
+      "id": 8,
+      "question": "Trong bảng tuần hoàn, ký hiệu 'O' là nguyên tố nào?",
+      "options": ["Vàng", "Bạc", "Oxy", "Osmium"],
+      "correctIndex": 2,
+      "explanation": "O là Oxy (Oxygen)."
+    },
+    {
+      "id": 9,
+      "question": "Vịnh Hạ Long thuộc tỉnh/thành nào?",
+      "options": ["Hải Phòng", "Quảng Ninh", "Thanh Hóa", "Nghệ An"],
+      "correctIndex": 1,
+      "explanation": "Vịnh Hạ Long thuộc tỉnh Quảng Ninh."
+    },
+    {
+      "id": 10,
+      "question": "Một năm nhuận có bao nhiêu ngày?",
+      "options": ["365", "366", "364", "367"],
+      "correctIndex": 1,
+      "explanation": "Năm nhuận có 366 ngày, tháng 2 có 29 ngày."
+    },
+    {
+      "id": 11,
+      "question": "Ai là tác giả của bài thơ 'Nam quốc sơn hà'?",
+      "options": ["Lý Thường Kiệt", "Nguyễn Trãi", "Trần Hưng Đạo", "Nguyễn Du"],
+      "correctIndex": 0,
+      "explanation": "Bài thơ thường được gắn với Lý Thường Kiệt."
+    },
+    {
+      "id": 12,
+      "question": "Đơn vị đo cường độ dòng điện là gì?",
+      "options": ["Vôn (V)", "Ampe (A)", "Oát (W)", "Ôm (Ω)"],
+      "correctIndex": 1,
+      "explanation": "Cường độ dòng điện đo bằng Ampe (A)."
+    }
+  ]
+}
