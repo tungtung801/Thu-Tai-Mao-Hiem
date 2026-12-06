@@ -34,6 +34,10 @@ export interface Question {
 export interface QuestionSet {
   title: string
   questions: Question[]
+  /** Whether play-by-round mode is enabled (stored inside questions_json for zero-migration compatibility) */
+  playByRound?: boolean
+  /** Number of questions answered per round before advancing to the next round */
+  questionsPerRound?: number
 }
 
 /** Stored in `players.buffs` (jsonb) — kept for schema compatibility. */
@@ -320,9 +324,62 @@ export function nextPlayer(players: Player[], currentId: string | null): Player 
 export const leaderboard = (players: Player[]) =>
   [...players].sort((a, b) => b.score - a.score || a.turn_order - b.turn_order)
 
-/** Accurate 1-based round number derived from completed turns (not optimistic lock). */
-export const roundNumber = (room: Pick<Room, 'total_rounds' | 'turns_completed' | 'team_count'>, playerCount?: number) => {
-  const perRound = Math.max(1, playerCount && playerCount > 0 ? playerCount : room.team_count)
+/** True when the room is configured to play in explicit rounds. */
+export const isPlayByRound = (room: Pick<Room, 'total_rounds' | 'questions_json'>): boolean => {
+  if (typeof room.questions_json?.playByRound === 'boolean') {
+    return room.questions_json.playByRound && room.total_rounds > 0
+  }
+  return room.total_rounds > 0
+}
+
+/** Configured number of questions per round (falls back to playerCount / team_count for legacy rooms). */
+export const getQuestionsPerRound = (
+  room: Pick<Room, 'questions_json' | 'team_count'>,
+  playerCount?: number,
+): number => {
+  const configured = Number(room.questions_json?.questionsPerRound ?? 0)
+  if (Number.isFinite(configured) && configured >= 1) return Math.floor(configured)
+  return Math.max(1, playerCount && playerCount > 0 ? playerCount : room.team_count || 1)
+}
+
+/**
+ * Round transition pause state: encoded as negative `active_tile_id` (-completedRound)
+ * while `turn_phase === 'selecting_tile'` so it requires zero DB CHECK constraint migrations.
+ */
+export const isRoundTransition = (
+  room: Pick<Room, 'status' | 'turn_phase' | 'active_tile_id'>,
+): boolean =>
+  room.status === 'playing' &&
+  room.turn_phase === 'selecting_tile' &&
+  typeof room.active_tile_id === 'number' &&
+  room.active_tile_id < 0
+
+/** The 1-based round number that just finished when in round transition. */
+export const completedRoundNumber = (
+  room: Pick<Room, 'active_tile_id' | 'turns_completed' | 'questions_json' | 'team_count'>,
+  playerCount?: number,
+): number => {
+  if (typeof room.active_tile_id === 'number' && room.active_tile_id < 0) {
+    return Math.abs(room.active_tile_id)
+  }
+  const perRound = getQuestionsPerRound(room, playerCount)
+  return Math.max(1, Math.floor((room.turns_completed ?? 0) / perRound))
+}
+
+/**
+ * Accurate 1-based round number:
+ * Advances from Round R to Round R+1 strictly after answering all N configured questions
+ * in Round R (and stays at R during the Round Transition screen until Host starts R+1).
+ */
+export const roundNumber = (
+  room: Pick<Room, 'total_rounds' | 'turns_completed' | 'team_count' | 'questions_json' | 'active_tile_id' | 'status' | 'turn_phase'>,
+  playerCount?: number,
+) => {
+  if (isRoundTransition(room)) {
+    const done = Math.abs(room.active_tile_id as number)
+    return room.total_rounds > 0 ? Math.min(room.total_rounds, done) : done
+  }
+  const perRound = getQuestionsPerRound(room, playerCount)
   const completed = Math.max(0, room.turns_completed ?? 0)
   const current = Math.floor(completed / perRound) + 1
   return room.total_rounds > 0 ? Math.min(room.total_rounds, current) : current

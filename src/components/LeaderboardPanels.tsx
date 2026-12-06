@@ -6,7 +6,7 @@ interface LeaderboardCenterPanelProps {
   ranking: Player[]
   roundCurrent: number
   roundTotal: number
-  onReplay: () => void
+  onReplay?: () => void
   onHome: () => void
 }
 
@@ -52,7 +52,9 @@ export function LeaderboardCenterPanel({
         <div className="relative z-10 flex flex-col gap-2.5">
           {/* Dynamic Subtitle */}
           <p className="text-center font-display text-[13.5px] font-extrabold tracking-wide text-white [text-shadow:0_2px_4px_rgba(0,0,0,0.85)] sm:text-[17px]">
-            🎉 Kết thúc ROUND {roundCurrent}/{roundTotal} - Chúc mừng các đội! 🎉
+            {roundTotal > 0
+              ? `🎉 Kết thúc ROUND ${roundCurrent}/${roundTotal} - Chúc mừng người chiến thắng! 🎉`
+              : '🎉 Kết thúc trận đấu - Chúc mừng người chiến thắng! 🎉'}
           </p>
 
           {/* Dynamic Ranked Rows */}
@@ -187,21 +189,29 @@ export function LeaderboardCenterPanel({
             </div>
           )}
 
-          {/* Bottom 2K 3D Action Buttons: CHƠI LẠI & VỀ TRANG CHỦ */}
-          <div className="mt-2 grid grid-cols-2 gap-3 pt-1 sm:gap-5">
-            <button
-              type="button"
-              onClick={onReplay}
-              aria-label="Chơi lại"
-              className="group relative flex cursor-pointer items-center justify-center rounded-[18px] border-0 bg-transparent p-0 transition-transform hover:scale-[1.03] active:scale-[0.98]"
-            >
-              <img
-                src={mascots.lbBtnReplay}
-                alt="CHƠI LẠI"
-                draggable={false}
-                className="h-auto w-full max-w-[330px] object-contain drop-shadow-[0_0_16px_rgba(74,222,128,0.55)] group-hover:drop-shadow-[0_0_24px_rgba(255,217,61,0.85)]"
-              />
-            </button>
+          {/* Bottom 2K 3D Action Buttons: Host sees CHƠI LẠI & VỀ TRANG CHỦ; Player sees only VỀ TRANG CHỦ */}
+          <div
+            className={
+              onReplay
+                ? 'mt-2 grid grid-cols-2 gap-3 pt-1 sm:gap-5'
+                : 'mt-2 flex items-center justify-center pt-1'
+            }
+          >
+            {onReplay ? (
+              <button
+                type="button"
+                onClick={onReplay}
+                aria-label="Chơi lại"
+                className="group relative flex cursor-pointer items-center justify-center rounded-[18px] border-0 bg-transparent p-0 transition-transform hover:scale-[1.03] active:scale-[0.98]"
+              >
+                <img
+                  src={mascots.lbBtnReplay}
+                  alt="CHƠI LẠI"
+                  draggable={false}
+                  className="h-auto w-full max-w-[330px] object-contain drop-shadow-[0_0_16px_rgba(74,222,128,0.55)] group-hover:drop-shadow-[0_0_24px_rgba(255,217,61,0.85)]"
+                />
+              </button>
+            ) : null}
 
             <button
               type="button"

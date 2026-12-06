@@ -6,13 +6,14 @@ import { Button, Modal, Spinner, Toast, GoldPanel } from '../components/ui'
 import { TileGrid, BoardProgress } from '../components/TileGrid'
 import { Copy, Play, Trophy, Users, Home, Bolt, Refresh, Check } from '../components/Icons'
 import { clearPlayerSession, readPlayerSession, readHostSession } from '../lib/session'
-import { totalTiles, roundNumber, leaderboard, countBuff } from '../lib/game-types'
-import { copyTextSafe, PLAYER_ID_KEY } from '../lib/store'
+import { totalTiles, roundNumber, leaderboard, countBuff, isPlayByRound, getQuestionsPerRound, isRoundTransition, completedRoundNumber } from '../lib/game-types'
+import { copyTextSafe, PLAYER_ID_KEY, subscribeHostLock } from '../lib/store'
 import { hasSupabase } from '../lib/supabase'
 import { sfx } from '../lib/sfx'
 import { mascots } from '../assets/mascots'
 import { LeaderboardCenterPanel, LeaderboardTop3Panel, LeaderboardCelebrationFX } from '../components/LeaderboardPanels'
 import { CardActionButtons } from '../components/CardActionButtons'
+import { RoundTransitionScreen } from '../components/RoundTransitionScreen'
 
 /* ==================================================================
  * GameRoom — Clean-Plate + 2K Sliced Mockup Sprites (Dynamic & Responsive)
@@ -55,6 +56,18 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
 
   const [toast, setToast] = useState<{ text: string; tone: 'good' | 'bad' | 'info' | 'gold' } | null>(null)
   const [finalOpen, setFinalOpen] = useState(false)
+  const [hostLockedByOther, setHostLockedByOther] = useState(false)
+  const hostTabId = useMemo(() => {
+    try {
+      const existing = sessionStorage.getItem('ttmh:host-tab-id')
+      if (existing) return existing
+      const created = `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+      sessionStorage.setItem('ttmh:host-tab-id', created)
+      return created
+    } catch {
+      return `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    }
+  }, [])
   const [rulesOpen, setRulesOpen] = useState(false)
   const [hostMenuOpen, setHostMenuOpen] = useState(false)
   const [selectedAns, setSelectedAns] = useState<number | null>(null)
@@ -65,6 +78,20 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
     lostPoints: number
     playerName: string
   } | null>(null)
+
+  /* Enforce strictly 1 active Host per room at the same time */
+  useEffect(() => {
+    if (mode !== 'host' || !isOwner || !room?.id) {
+      setHostLockedByOther(false)
+      return
+    }
+    const ctrl = subscribeHostLock(room.id, hostTabId, (locked) => {
+      setHostLockedByOther(locked)
+    })
+    return () => {
+      ctrl.unsubscribe()
+    }
+  }, [mode, isOwner, room?.id, hostTabId])
 
   useEffect(() => {
     if (!room?.last_card) {
@@ -128,7 +155,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
 
   const tileCount = room ? totalTiles(room) : 0
   const activeQuestion = useMemo(() => {
-    if (!room || room.active_tile_id === null) return null
+    if (!room || room.active_tile_id === null || room.active_tile_id < 1) return null
     return room.questions_json.questions[room.active_tile_id - 1] ?? null
   }, [room])
 
@@ -165,6 +192,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
   }, [isCountingDown, secondsLeft, configuredSeconds])
 
   const isClockUrgent = isCountingDown && secondsLeft <= 10
+  const isClockCritical = isCountingDown && secondsLeft <= 5
 
   /* Auto-timeout when question countdown reaches 0 */
   useEffect(() => {
@@ -376,17 +404,65 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
           ? 'Chọn ô số'
           : `Câu hỏi ${room.active_tile_id ?? 1}`
 
-  const rewardBannerText = isWrongReveal
-    ? 'Trả lời đúng: Random 1-3 điểm'
-    : room.turn_phase === 'choosing_risk'
-      ? 'Trả lời đúng: Random 1-3 điểm'
-      : room.turn_phase === 'drawing_card'
-        ? `Đang tích lũy +${room.run_points} điểm vòng này • Rút tiếp hoặc Chốt điểm`
-        : room.turn_phase === 'stealing'
-          ? 'Chọn 1 đối thủ để trộm điểm!'
-          : 'Trả lời đúng: Random 1-3 điểm'
+  const rewardBannerText =
+    room.turn_phase === 'drawing_card'
+      ? `Đang tích lũy +${room.run_points} điểm vòng này • Rút tiếp hoặc Chốt điểm`
+      : room.turn_phase === 'stealing'
+        ? 'Chọn 1 đối thủ để trộm điểm!'
+        : null
 
   const canUseRiskOrSafe = canRisk || canDraw
+
+  if (mode === 'host' && isOwner && hostLockedByOther) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-4 text-center text-white" style={fallbackBg}>
+        <div className="w-full max-w-[460px] rounded-[26px] border-2 border-[#f8d777] bg-gradient-to-b from-[#2b175c]/95 via-[#21114a]/95 to-[#170b38]/95 p-6 shadow-[0_0_36px_rgba(255,214,102,0.4),0_24px_60px_rgba(0,0,0,0.75)]">
+          <div className="mb-2 text-[48px]">🔒</div>
+          <h1 className="font-display text-[22px] font-extrabold uppercase text-[#ffea75] sm:text-[25px]">
+            Phòng đã có Host đang điều khiển
+          </h1>
+          <p className="mt-2 text-[14px] font-bold leading-relaxed text-[#e5dcff]/90">
+            Mỗi phòng chỉ cho phép duy nhất 1 Host hoạt động đồng thời để tránh bấm trùng lượt chơi hoặc chuyển Round.
+          </p>
+          <div className="mt-5 flex justify-center">
+            <Button
+              variant="orange"
+              size="md"
+              className="w-full max-w-[240px]"
+              icon={<Home size={16} />}
+              onClick={() => navigate('/')}
+            >
+              VỀ TRANG CHỦ
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const inRoundTransition = isRoundTransition(room)
+  if (inRoundTransition) {
+    const doneRound = completedRoundNumber(room, players.length)
+    return (
+      <RoundTransitionScreen
+        role={mode === 'host' && isOwner ? 'host' : 'player'}
+        completedRound={doneRound}
+        totalRounds={room.total_rounds}
+        questionsPerRound={getQuestionsPerRound(room, players.length)}
+        leader={ranking[0] ?? null}
+        me={me}
+        busy={busy}
+        onStartNextRound={
+          mode === 'host' && isOwner
+            ? async () => {
+                sfx.win()
+                await run((r, p) => api.startNextRound(r, p))
+              }
+            : undefined
+        }
+      />
+    )
+  }
 
   return (
     <div
@@ -465,7 +541,15 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
           {/* 2K Mockup Sprites: Clock Pill & Round Pill */}
           <div className="flex items-center gap-1.5 sm:gap-2.5">
             {/* Live Clock Sprite */}
-            <div className="relative h-[42px] w-[124px] shrink-0 sm:h-[50px] sm:w-[148px]">
+            <div
+              className={`relative h-[42px] w-[124px] shrink-0 sm:h-[50px] sm:w-[148px] ${
+                isClockCritical
+                  ? 'clock-urgent-pill-fast'
+                  : isClockUrgent
+                    ? 'clock-urgent-pill'
+                    : ''
+              }`}
+            >
               <img
                 src={mascots.gameClockPill}
                 alt="Đồng hồ"
@@ -475,9 +559,11 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               <span
                 aria-live="polite"
                 className={`pointer-events-none absolute left-[28%] right-[7%] top-0 bottom-0 flex items-center justify-center font-display text-[20px] font-extrabold leading-none tracking-[0.02em] tabular-nums sm:text-[25px] ${
-                  isClockUrgent
-                    ? 'text-[#ff5c77] [text-shadow:0_0_10px_rgba(255,92,119,0.7)]'
-                    : 'text-[#fefb48] [text-shadow:0_0_8px_rgba(254,251,72,0.4)]'
+                  isClockCritical
+                    ? 'clock-urgent-text-fast'
+                    : isClockUrgent
+                      ? 'clock-urgent-text'
+                      : 'text-[#fefb48] [text-shadow:0_0_8px_rgba(254,251,72,0.4)]'
                 }`}
               >
                 {displayClock}
@@ -493,7 +579,9 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                 className="pointer-events-none h-full w-full object-contain"
               />
               <span className="pointer-events-none absolute left-[24%] right-[6%] top-0 bottom-0 flex items-center justify-center font-display text-[13px] font-extrabold leading-none text-white drop-shadow sm:text-[16px]">
-                ROUND {roundNumber(room, players.length)}/{room.total_rounds}
+                {isPlayByRound(room)
+                  ? `ROUND ${roundNumber(room, players.length)}/${room.total_rounds}`
+                  : 'CHƠI TỰ DO'}
               </span>
             </div>
           </div>
@@ -647,10 +735,14 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               ranking={ranking}
               roundCurrent={roundNumber(room, players.length)}
               roundTotal={room.total_rounds}
-              onReplay={() => {
-                setFinalOpen(false)
-                navigate('/host')
-              }}
+              onReplay={
+                mode === 'host' && isOwner
+                  ? () => {
+                      setFinalOpen(false)
+                      navigate('/host')
+                    }
+                  : undefined
+              }
               onHome={() => navigate('/')}
             />
             <LeaderboardTop3Panel ranking={ranking} />
@@ -817,7 +909,7 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                     {room.title}
                   </h2>
                   <p className="mt-1 text-[13px] font-bold text-[#e5dcff]/85 sm:text-[14px]">
-                    {room.questions_json.questions.length} câu hỏi · {room.total_rounds} vòng · {room.question_seconds}s/câu · tối đa {room.max_players} người
+                    {room.questions_json.questions.length} câu hỏi · {isPlayByRound(room) ? `${room.total_rounds} vòng (${getQuestionsPerRound(room, players.length)} câu/vòng)` : 'Chơi tự do'} · {room.question_seconds}s/câu · tối đa {room.max_players} người
                   </p>
                 </div>
 
@@ -1333,12 +1425,14 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                   })}
                 </div>
 
-                {/* Dynamic Reward / Phase Hint Pill */}
-                <div className="mx-auto w-full max-w-[92%] rounded-full border border-[#f5cd70]/35 bg-[#311852]/80 px-4 py-1.5 text-center shadow-inner">
-                  <span className="font-display text-[13px] font-extrabold text-[#fff2c2] sm:text-[15px]">
-                    ✓ {rewardBannerText}
-                  </span>
-                </div>
+                {/* Dynamic Reward / Phase Hint Pill (hidden when empty) */}
+                {rewardBannerText ? (
+                  <div className="mx-auto w-full max-w-[92%] rounded-full border border-[#f5cd70]/35 bg-[#311852]/80 px-4 py-1.5 text-center shadow-inner">
+                    <span className="font-display text-[13px] font-extrabold text-[#fff2c2] sm:text-[15px]">
+                      ✓ {rewardBannerText}
+                    </span>
+                  </div>
+                ) : null}
 
                 {/* Exact 2K 3D Mockup Action Buttons: MẠO HIỂM & AN TOÀN (Normal / Unlocked / Locked) */}
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 sm:gap-3.5">

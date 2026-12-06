@@ -10,148 +10,23 @@ import { sfx } from '../lib/sfx'
 import { mascots } from '../assets/mascots'
 
 /* ==================================================================
- * /host — "TẠO PHÒNG MỚI - Cấu hình game cho chủ phòng" (Host Config V2)
- *   • 100% faithful to Host-Config-Final-V2 mockup:
- *     - Luminous cream-gold center card with crown, corner sparkles,
- *       golden outer glow, and 2K explorer & cool biker cat mascots.
- *     - Full TEAM (2–10 teams) & Single Player (5–50 players) modes,
- *       JSON upload + drag-and-drop + paste/sample modal, dynamic team
- *       shield cards, 4 summary chips, readiness bar & 3D action buttons.
- *     - Responsive across desktop, tablet, and mobile.
+ * /host — "TẠO PHÒNG MỚI - Cấu hình game cho chủ phòng"
+ *   • Single Player mode only (Team mode removed).
+ *   • Play-by-Round ON/OFF toggle with configurable Round count &
+ *     Questions per round.
+ *   • Read-only Preview "Số vòng" chip reflecting top config.
+ *   • Strict readiness progress bar & room creation validation.
  * ================================================================== */
-
-type PlayMode = 'TEAM' | 'SINGLE'
-
-interface TeamTheme {
-  grad: string
-  border: string
-  shadow: string
-  shieldLight: string
-  shieldDark: string
-  shieldStroke: string
-}
-
-const TEAM_THEMES: TeamTheme[] = [
-  {
-    grad: 'linear-gradient(180deg, #74b0ff 0%, #4b82e8 55%, #3460cc 100%)',
-    border: '#24479e',
-    shadow: '#1e3c88',
-    shieldLight: '#8ec4ff',
-    shieldDark: '#3566d6',
-    shieldStroke: '#1a3880',
-  },
-  {
-    grad: 'linear-gradient(180deg, #86d672 0%, #52b64e 55%, #339137 100%)',
-    border: '#206b25',
-    shadow: '#1a5a1f',
-    shieldLight: '#9ee68c',
-    shieldDark: '#34983a',
-    shieldStroke: '#17521b',
-  },
-  {
-    grad: 'linear-gradient(180deg, #b288f5 0%, #8356db 55%, #653bc0 100%)',
-    border: '#492499',
-    shadow: '#3d1e82',
-    shieldLight: '#c8a8ff',
-    shieldDark: '#693ec4',
-    shieldStroke: '#381a78',
-  },
-  {
-    grad: 'linear-gradient(180deg, #ffc069 0%, #f59438 55%, #df711a 100%)',
-    border: '#a84c0a',
-    shadow: '#8f3f07',
-    shieldLight: '#ffd28e',
-    shieldDark: '#de721c',
-    shieldStroke: '#7d3605',
-  },
-  {
-    grad: 'linear-gradient(180deg, #ff99ba 0%, #ef6696 55%, #d64479 100%)',
-    border: '#9e2654',
-    shadow: '#851e46',
-    shieldLight: '#ffb8d0',
-    shieldDark: '#d6457a',
-    shieldStroke: '#78183d',
-  },
-  {
-    grad: 'linear-gradient(180deg, #68d6d0 0%, #34b0b2 55%, #1d8a94 100%)',
-    border: '#10626b',
-    shadow: '#0c5259',
-    shieldLight: '#94ece8',
-    shieldDark: '#1e8d96',
-    shieldStroke: '#0b4a52',
-  },
-  {
-    grad: 'linear-gradient(180deg, #ffe06b 0%, #f0b62b 55%, #d69315 100%)',
-    border: '#996408',
-    shadow: '#805306',
-    shieldLight: '#ffec9c',
-    shieldDark: '#d49215',
-    shieldStroke: '#6e4604',
-  },
-  {
-    grad: 'linear-gradient(180deg, #ff8585 0%, #e85050 55%, #c93232 100%)',
-    border: '#8f1b1b',
-    shadow: '#781515',
-    shieldLight: '#ffadad',
-    shieldDark: '#c73232',
-    shieldStroke: '#6b1212',
-  },
-  {
-    grad: 'linear-gradient(180deg, #8aa2ff 0%, #5b72eb 55%, #3f53cc 100%)',
-    border: '#273694',
-    shadow: '#202c7d',
-    shieldLight: '#b3c2ff',
-    shieldDark: '#4155cc',
-    shieldStroke: '#1a256b',
-  },
-  {
-    grad: 'linear-gradient(180deg, #a8e063 0%, #78c23a 55%, #559e20 100%)',
-    border: '#397010',
-    shadow: '#2f5e0c',
-    shieldLight: '#c8f095',
-    shieldDark: '#579e22',
-    shieldStroke: '#274f0a',
-  },
-]
-
-function TeamShieldSvg({ theme }: { theme: TeamTheme }) {
-  return (
-    <svg width="46" height="50" viewBox="0 0 48 52" fill="none" className="drop-shadow-[0_3px_4px_rgba(0,0,0,0.28)]">
-      <path
-        d="M24 3L6 10.5V24.5C6 36.2 13.7 45.8 24 49.5C34.3 45.8 42 36.2 42 24.5V10.5L24 3Z"
-        fill={theme.shieldDark}
-        stroke={theme.shieldStroke}
-        strokeWidth="2.8"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M24 6.5L9.5 12.7V24.2C9.5 33.8 15.8 42 24 45.4V6.5Z"
-        fill={theme.shieldLight}
-      />
-      <path
-        d="M24 6.5L38.5 12.7V24.2C38.5 33.8 32.2 42 24 45.4V6.5Z"
-        fill={theme.shieldDark}
-        opacity="0.88"
-      />
-      <path
-        d="M24 9.5L12.5 14.4V23.8C12.5 31.6 17.5 38.4 24 41.3C30.5 38.4 35.5 31.6 35.5 23.8V14.4L24 9.5Z"
-        stroke="rgba(255,255,255,0.55)"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
-}
 
 export default function OwnerConfig() {
   const navigate = useNavigate()
   const fileRef = useRef<HTMLInputElement | null>(null)
 
   const [title, setTitle] = useState('')
-  const [mode, setMode] = useState<PlayMode>('TEAM')
-  const [teamCount, setTeamCount] = useState(6)
   const [singlePlayers, setSinglePlayers] = useState(30)
-  const [rounds, setRounds] = useState(5)
+  const [playByRound, setPlayByRound] = useState(false)
+  const [roundsInput, setRoundsInput] = useState('')
+  const [questionsPerRoundInput, setQuestionsPerRoundInput] = useState('')
   const [seconds, setSeconds] = useState(30)
 
   const [questionSet, setQuestionSet] = useState<QuestionSet | null>(null)
@@ -164,8 +39,6 @@ export default function OwnerConfig() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toast, setToast] = useState<string | null>(null)
-
-
 
   const acceptFile = useCallback(async (file: File) => {
     setImportErrors([])
@@ -221,56 +94,101 @@ export default function OwnerConfig() {
 
   const resetConfig = useCallback(() => {
     setTitle('')
-    setMode('TEAM')
-    setTeamCount(6)
     setSinglePlayers(30)
-    setRounds(5)
+    setPlayByRound(false)
+    setRoundsInput('')
+    setQuestionsPerRoundInput('')
     setSeconds(30)
+    setQuestionSet(null)
     setImportErrors([])
     setPreviewCode(generateRoomCode(6))
     setError(null)
     setToast('Đã reset cấu hình về mặc định!')
   }, [])
 
-  const totalPlayers = mode === 'TEAM' ? teamCount * 5 : singlePlayers
-  const sliderMin = mode === 'TEAM' ? 2 : 5
-  const sliderMax = mode === 'TEAM' ? 10 : 50
-  const sliderVal = mode === 'TEAM' ? teamCount : singlePlayers
-  const sliderPct = ((sliderVal - sliderMin) / (sliderMax - sliderMin)) * 100
+  const sliderMin = 2
+  const sliderMax = 50
+  const sliderPct = ((singlePlayers - sliderMin) / (sliderMax - sliderMin)) * 100
   const loadedCount = questionSet?.questions.length ?? 0
-  const readyPct = loadedCount > 0 ? 100 : 65
 
-  const submit = useCallback(
-    async () => {
-      if (!questionSet) {
-        setError('Hãy nhập bộ câu hỏi (file JSON hoặc dán JSON) trước khi tạo phòng.')
-        return
-      }
-      setBusy(true)
-      setError(null)
-      try {
-        const effectiveTeamCount = mode === 'TEAM' ? teamCount : Math.min(singlePlayers, 10)
-        const { room, ownerToken } = await createRoom({
-          code: previewCode,
-          title: title.trim() || 'Thử tài mạo hiểm',
-          maxPlayers: totalPlayers,
-          teamCount: effectiveTeamCount,
-          totalRounds: rounds,
-          questionSeconds: seconds,
-          questions: questionSet,
-        })
-        saveHostSession(room.code, ownerToken)
-        trackOwnerRoom(room.code, ownerToken)
-        sfx.win()
-        navigate(`/host/${room.code}`)
-      } catch (err) {
-        setError((err as Error).message)
-      } finally {
-        setBusy(false)
-      }
-    },
-    [questionSet, mode, teamCount, singlePlayers, title, totalPlayers, rounds, seconds, previewCode, navigate],
-  )
+  const parsedRounds = Number.parseInt(roundsInput.trim(), 10)
+  const parsedQuestionsPerRound = Number.parseInt(questionsPerRoundInput.trim(), 10)
+  const hasRoomName = title.trim().length > 0
+  const hasRounds = Number.isInteger(parsedRounds) && parsedRounds >= 1
+  const hasQuestionsPerRound = Number.isInteger(parsedQuestionsPerRound) && parsedQuestionsPerRound >= 1
+  const hasQuestions = loadedCount > 0
+
+  const missingItems: string[] = []
+  if (!hasRoomName) missingItems.push('Tên phòng')
+  if (playByRound && !hasRounds) missingItems.push('Số Round')
+  if (playByRound && !hasQuestionsPerRound) missingItems.push('Số câu hỏi mỗi round')
+  if (!hasQuestions) missingItems.push('Bộ câu hỏi JSON')
+
+  const totalChecks = playByRound ? 4 : 2
+  const passedChecks =
+    (hasRoomName ? 1 : 0) +
+    (hasQuestions ? 1 : 0) +
+    (playByRound ? (hasRounds ? 1 : 0) + (hasQuestionsPerRound ? 1 : 0) : 0)
+  const readyPct = Math.round((passedChecks / totalChecks) * 100)
+  const canCreate = missingItems.length === 0
+
+  const roundPreviewText = !playByRound
+    ? 'Tự do (Tắt)'
+    : hasRounds && hasQuestionsPerRound
+      ? `${parsedRounds} vòng (${parsedQuestionsPerRound} câu/vòng)`
+      : `${hasRounds ? parsedRounds : '?'} vòng (${hasQuestionsPerRound ? parsedQuestionsPerRound : '?'} câu/vòng)`
+
+  const submit = useCallback(async () => {
+    if (!hasRoomName) {
+      setError('Hãy nhập tên phòng trước khi tạo phòng.')
+      return
+    }
+    if (playByRound && (!hasRounds || !hasQuestionsPerRound)) {
+      setError('Hãy cấu hình đầy đủ số Round và số lượng câu hỏi mỗi round.')
+      return
+    }
+    if (!questionSet || loadedCount === 0) {
+      setError('Hãy nhập bộ câu hỏi (file JSON hoặc dán JSON) trước khi tạo phòng.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const { room, ownerToken } = await createRoom({
+        code: previewCode,
+        title: title.trim(),
+        maxPlayers: singlePlayers,
+        teamCount: Math.min(singlePlayers, 10),
+        totalRounds: playByRound ? parsedRounds : 0,
+        playByRound,
+        questionsPerRound: playByRound ? parsedQuestionsPerRound : 0,
+        questionSeconds: seconds,
+        questions: questionSet,
+      })
+      saveHostSession(room.code, ownerToken)
+      trackOwnerRoom(room.code, ownerToken)
+      sfx.win()
+      navigate(`/host/${room.code}`)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }, [
+    hasRoomName,
+    playByRound,
+    hasRounds,
+    hasQuestionsPerRound,
+    questionSet,
+    loadedCount,
+    previewCode,
+    title,
+    singlePlayers,
+    parsedRounds,
+    parsedQuestionsPerRound,
+    seconds,
+    navigate,
+  ])
 
   return (
     <div
@@ -281,7 +199,7 @@ export default function OwnerConfig() {
         backgroundPosition: 'center',
       }}
     >
-      {/* Floating cosmic neon doodles (matching Host-Config-Final-V2 edges) */}
+      {/* Floating cosmic neon doodles */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         <div
           className="absolute left-[12%] top-6 h-[3px] w-[360px] -rotate-[55deg] opacity-55 blur-[1px]"
@@ -344,14 +262,11 @@ export default function OwnerConfig() {
 
       {/* ================= CENTER STAGE + FLANKING 2K MASCOTS ================= */}
       <div className="relative z-10 mx-auto flex w-full max-w-[1360px] flex-1 items-center justify-center">
-        {/* Left Mascot: Safari Explorer Cat */}
         <img
           src={mascots.hostCatExplorer}
           alt="Mèo thám hiểm"
           className="pointer-events-none fixed bottom-2 left-2 z-20 hidden h-auto w-[180px] drop-shadow-[0_10px_18px_rgba(0,0,0,0.65)] xl:block 2xl:left-6 2xl:w-[225px]"
         />
-
-        {/* Right Mascot: Cool Purple Biker Cat */}
         <img
           src={mascots.hostCatCool}
           alt="Mèo chủ phòng cực ngầu"
@@ -417,87 +332,33 @@ export default function OwnerConfig() {
               </div>
 
               <div className="flex flex-col gap-2.5">
-                {/* Tên phòng */}
+                {/* Tên phòng (bắt buộc) */}
                 <div>
                   <label htmlFor="hostRoomName" className="mb-0.5 block text-[13.5px] font-extrabold text-[#2a190c]">
-                    Tên phòng
+                    Tên phòng <span className="text-[#c62828]">*</span>
                   </label>
                   <input
                     id="hostRoomName"
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Room Name"
+                    placeholder="Nhập tên phòng..."
                     className="h-[36px] w-full rounded-[9px] border-[1.5px] border-[#b8976a] bg-[#f8ebd0] px-3 text-[14px] font-bold text-[#2b1a0c] outline-none placeholder:font-semibold placeholder:text-[#78614a] focus:border-[#d4891c] focus:bg-[#fffaf0]"
                   />
                 </div>
 
-                {/* Chế độ chơi: TEAM | Single Player */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13.5px] font-extrabold text-[#2a190c]">Chế độ chơi:</span>
-                  <div className="flex flex-1 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setMode('TEAM')}
-                      className={`h-[33px] min-w-[92px] rounded-[9px] border-[1.5px] px-4 font-display text-[14.5px] font-extrabold transition ${
-                        mode === 'TEAM'
-                          ? 'border-[#b97710] text-white shadow-[0_2px_0_#9e6108,inset_0_1px_2px_rgba(255,255,255,0.75)]'
-                          : 'border-[#bfa175] bg-[#fff9eb] text-[#3a2614] hover:bg-[#fff2d2]'
-                      }`}
-                      style={
-                        mode === 'TEAM'
-                          ? {
-                              background: 'linear-gradient(180deg, #ffe975 0%, #f7be2e 65%, #e59d14 100%)',
-                              WebkitTextStroke: '1px #704104',
-                              paintOrder: 'stroke fill',
-                            }
-                          : undefined
-                      }
-                    >
-                      TEAM
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMode('SINGLE')}
-                      className={`h-[33px] flex-1 rounded-[9px] border-[1.5px] px-3 font-display text-[14px] font-extrabold transition ${
-                        mode === 'SINGLE'
-                          ? 'border-[#b97710] text-white shadow-[0_2px_0_#9e6108,inset_0_1px_2px_rgba(255,255,255,0.75)]'
-                          : 'border-[#bfa175] bg-[#fff9eb] text-[#2a1a0e] hover:bg-[#fff2d2]'
-                      }`}
-                      style={
-                        mode === 'SINGLE'
-                          ? {
-                              background: 'linear-gradient(180deg, #ffe975 0%, #f7be2e 65%, #e59d14 100%)',
-                              WebkitTextStroke: '1px #704104',
-                              paintOrder: 'stroke fill',
-                            }
-                          : undefined
-                      }
-                    >
-                      Single Player
-                    </button>
-                  </div>
-                </div>
-
-                {/* Dynamic Slider */}
+                {/* Số người chơi (Single Player only) */}
                 <div>
                   <label htmlFor="hostCountSlider" className="mb-1 block text-[13.5px] font-extrabold text-[#2a190c]">
-                    {mode === 'TEAM'
-                      ? `Số team có thể tham gia: ${teamCount} team`
-                      : `Số người chơi có thể tham gia: ${singlePlayers} người`}
+                    Số người chơi có thể tham gia: {singlePlayers} người
                   </label>
                   <input
                     id="hostCountSlider"
                     type="range"
                     min={sliderMin}
                     max={sliderMax}
-                    value={sliderVal}
-                    onChange={(e) => {
-                      const v = Number(e.target.value)
-                      if (mode === 'TEAM') setTeamCount(v)
-                      else setSinglePlayers(v)
-                    }}
+                    value={singlePlayers}
+                    onChange={(e) => setSinglePlayers(Number(e.target.value))}
                     className="host-range-slider h-[9px] w-full cursor-pointer appearance-none rounded-full border border-[#8f6734] outline-none"
                     style={{
                       background: `linear-gradient(90deg, #f3a42e 0%, #ffd55e ${sliderPct}%, #9d9488 ${sliderPct}%, #9d9488 100%)`,
@@ -507,6 +368,71 @@ export default function OwnerConfig() {
                     <span>{sliderMin}</span>
                     <span>{sliderMax}</span>
                   </div>
+                </div>
+
+                {/* Chơi theo Round (ON / OFF) */}
+                <div className="rounded-[11px] border border-[#d6b26f] bg-[#fffaf0]/85 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13.5px] font-extrabold text-[#2a190c]">Chơi theo Round</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={playByRound}
+                      onClick={() => setPlayByRound((prev) => !prev)}
+                      className={`relative inline-flex h-[26px] w-[52px] shrink-0 cursor-pointer items-center rounded-full border-2 transition-colors ${
+                        playByRound
+                          ? 'border-[#1f8a3c] bg-[#2ec759]'
+                          : 'border-[#9e8b70] bg-[#c7bca9]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-[18px] w-[18px] transform rounded-full bg-white shadow transition-transform ${
+                          playByRound ? 'translate-x-[27px]' : 'translate-x-[3px]'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {playByRound ? (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <div>
+                        <label htmlFor="hostRoundCount" className="mb-0.5 block text-[12px] font-extrabold text-[#3c2712]">
+                          Số Round <span className="text-[#c62828]">*</span>
+                        </label>
+                        <input
+                          id="hostRoundCount"
+                          type="number"
+                          min={1}
+                          max={50}
+                          inputMode="numeric"
+                          value={roundsInput}
+                          onChange={(e) => setRoundsInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 2))}
+                          placeholder="VD: 5"
+                          className="h-[32px] w-full rounded-[8px] border-[1.5px] border-[#b8976a] bg-[#fffdf7] px-2.5 text-[13.5px] font-extrabold text-[#2b1a0c] outline-none placeholder:font-semibold placeholder:text-[#8f7a62] focus:border-[#d4891c]"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="hostQuestionsPerRound" className="mb-0.5 block text-[12px] font-extrabold text-[#3c2712]">
+                          Số câu / round <span className="text-[#c62828]">*</span>
+                        </label>
+                        <input
+                          id="hostQuestionsPerRound"
+                          type="number"
+                          min={1}
+                          max={50}
+                          inputMode="numeric"
+                          value={questionsPerRoundInput}
+                          onChange={(e) => setQuestionsPerRoundInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 2))}
+                          placeholder="VD: 4"
+                          className="h-[32px] w-full rounded-[8px] border-[1.5px] border-[#b8976a] bg-[#fffdf7] px-2.5 text-[13.5px] font-extrabold text-[#2b1a0c] outline-none placeholder:font-semibold placeholder:text-[#8f7a62] focus:border-[#d4891c]"
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[11.5px] font-bold text-[#6c533b]">
+                      Đang tắt — chơi liên tục đến khi hết bộ câu hỏi
+                    </div>
+                  )}
                 </div>
 
                 {/* Thời gian mỗi câu */}
@@ -569,7 +495,6 @@ export default function OwnerConfig() {
                     : 'border-[#3e4a8a] bg-[#fffaf0]/65'
                 }`}
               >
-                {/* Sparkles inside dropzone */}
                 <svg className="pointer-events-none absolute left-4 top-3 opacity-80" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                   <path d="M12 2L14 9L21 11L14 13L12 20L10 13L3 11L10 9L12 2Z" fill="#FFE073" stroke="#C2831A" strokeWidth="1.1" />
                 </svg>
@@ -653,92 +578,50 @@ export default function OwnerConfig() {
               </svg>
             </div>
 
-            {/* Dynamic Team Shield Grid OR Single Player Banner */}
-            {mode === 'TEAM' ? (
-              <div
-                className={`grid gap-2.5 ${
-                  teamCount <= 4
-                    ? 'grid-cols-2 sm:grid-cols-4'
-                    : teamCount <= 6
-                      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-6'
-                      : 'grid-cols-2 sm:grid-cols-4 md:grid-cols-5'
-                }`}
-              >
-                {Array.from({ length: teamCount }, (_, idx) => {
-                  const t = TEAM_THEMES[idx % TEAM_THEMES.length]
-                  return (
-                    <div key={idx} className="flex flex-col items-center">
-                      <div
-                        className="flex w-full flex-col items-center justify-center gap-1 rounded-[16px] border-2 px-2 py-3 text-center transition hover:-translate-y-0.5"
-                        style={{
-                          background: t.grad,
-                          borderColor: t.border,
-                          boxShadow: `0 4px 0 ${t.shadow}, inset 0 2px 4px rgba(255,255,255,0.45)`,
-                        }}
-                      >
-                        <TeamShieldSvg theme={t} />
-                        <span
-                          className="font-display text-[17px] font-extrabold leading-none tracking-wide text-white sm:text-[18.5px]"
-                          style={{
-                            WebkitTextStroke: '3px #1b1628',
-                            paintOrder: 'stroke fill',
-                            textShadow: '0 2px 3px rgba(0,0,0,0.4)',
-                          }}
-                        >
-                          TEAM {idx + 1}
-                        </span>
-                      </div>
-                      <span className="mt-1 text-[12px] font-extrabold text-[#4b3520]">5 người</span>
-                    </div>
-                  )
-                })}
+            {/* Single Player Preview Banner */}
+            <div className="flex flex-wrap items-center justify-center gap-3 rounded-[16px] border-2 border-[#d4a44e] bg-gradient-to-r from-[#fff3cc] via-[#ffe8a6] to-[#fff3cc] px-4 py-4 text-center shadow-[inset_0_1px_4px_rgba(255,255,255,0.9)]">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-b from-[#6ea6ff] to-[#3460cc] text-white shadow-[0_3px_0_#1e3c88]">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z" />
+                </svg>
               </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-center gap-3 rounded-[16px] border-2 border-[#d4a44e] bg-gradient-to-r from-[#fff3cc] via-[#ffe8a6] to-[#fff3cc] px-4 py-4 text-center shadow-[inset_0_1px_4px_rgba(255,255,255,0.9)]">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-b from-[#6ea6ff] to-[#3460cc] text-white shadow-[0_3px_0_#1e3c88]">
-                  <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-4.4 0-8 2.2-8 5v1h16v-1c0-2.8-3.6-5-8-5z" />
-                  </svg>
+              <div className="text-left">
+                <div className="font-display text-[18px] font-extrabold text-[#252b6e]">
+                  {title.trim() || 'Phòng thi đấu cá nhân'}
                 </div>
-                <div className="text-left">
-                  <div className="font-display text-[18px] font-extrabold text-[#252b6e]">
-                    Chế độ Single Player (Thi đấu cá nhân)
-                  </div>
-                  <div className="text-[13px] font-bold text-[#5a3f22]">
-                    Tối đa {singlePlayers} người chơi tham gia độc lập • Bảng xếp hạng cá nhân trực tiếp
-                  </div>
+                <div className="text-[13px] font-bold text-[#5a3f22]">
+                  Tối đa {singlePlayers} người chơi tham gia độc lập • Bảng xếp hạng cá nhân trực tiếp
                 </div>
               </div>
-            )}
+            </div>
 
             {/* 4 White Pill Info Chips */}
             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
               <div className="flex items-center justify-center gap-2 rounded-[11px] border border-[#c9b086] bg-white/95 px-3 py-2 text-[13.5px] font-extrabold text-[#1e150e] shadow-[0_2px_6px_rgba(80,50,10,0.08)]">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="#313966">
-                  <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                  <path d="M12 12a4.5 4.5 0 1 0-4.5-4.5A4.5 4.5 0 0 0 12 12zm0 2c-3.87 0-7 1.94-7 4.33V20h14v-1.67C19 15.94 15.87 14 12 14z" />
                 </svg>
-                <span>{mode === 'TEAM' ? `Tổng team: ${teamCount}` : 'Chế độ: Cá nhân'}</span>
+                <span>Chế độ: Cá nhân</span>
               </div>
 
               <div className="flex items-center justify-center gap-2 rounded-[11px] border border-[#c9b086] bg-white/95 px-3 py-2 text-[13.5px] font-extrabold text-[#1e150e] shadow-[0_2px_6px_rgba(80,50,10,0.08)]">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="#313966">
-                  <path d="M12 12a4.5 4.5 0 1 0-4.5-4.5A4.5 4.5 0 0 0 12 12zm0 2c-3.87 0-7 1.94-7 4.33V20h14v-1.67C19 15.94 15.87 14 12 14z" />
+                  <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5s-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
                 </svg>
-                <span>Tổng người: {totalPlayers}</span>
+                <span>Tổng người: {singlePlayers}</span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setRounds((r) => (r === 3 ? 5 : r === 5 ? 8 : r === 8 ? 10 : 3))}
-                title="Nhấn để đổi số vòng chơi (3 / 5 / 8 / 10)"
-                className="flex items-center justify-center gap-2 rounded-[11px] border border-[#c9b086] bg-white/95 px-3 py-2 text-[13.5px] font-extrabold text-[#1e150e] shadow-[0_2px_6px_rgba(80,50,10,0.08)] transition hover:border-[#d4891c] hover:bg-[#fffaf0]"
+              {/* Read-only Số vòng box reflecting top Host Config */}
+              <div
+                className="flex items-center justify-center gap-1.5 rounded-[11px] border border-[#c9b086] bg-white/95 px-2.5 py-2 text-center text-[13px] font-extrabold text-[#1e150e] shadow-[0_2px_6px_rgba(80,50,10,0.08)]"
+                title="Hiển thị cấu hình Round từ mục Cấu hình phòng phía trên"
               >
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#313966" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#313966" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="shrink-0">
                   <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                   <polyline points="21 3 21 9 15 9" />
                 </svg>
-                <span>Số vòng: {rounds}</span>
-              </button>
+                <span className="truncate">Số vòng: {roundPreviewText}</span>
+              </div>
 
               <button
                 type="button"
@@ -760,19 +643,31 @@ export default function OwnerConfig() {
 
           {/* ================= BOTTOM READINESS BAR + 3D ACTION BUTTONS ================= */}
           <section className="mt-3.5 rounded-[16px] border border-[#d6b26f] bg-[#fff5d8]/75 px-3.5 py-3">
-            <div className="mb-3 flex items-center gap-3">
-              <span className="shrink-0 text-[14px] font-extrabold text-[#1e1309]">Phòng đã sẵn sàng</span>
+            <div className="mb-1.5 flex items-center gap-3">
+              <span className="shrink-0 text-[14px] font-extrabold text-[#1e1309]">
+                {canCreate ? 'Phòng đã sẵn sàng' : 'Chưa đủ thông tin'}
+              </span>
               <div className="h-[13px] flex-1 overflow-hidden rounded-full border border-[#8c7b5c] bg-[#e5d8bc] p-[1px]">
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${readyPct}%`,
-                    background: 'linear-gradient(90deg, #3ac959 0%, #71d95d 62%, #f5b93b 100%)',
+                    background: canCreate
+                      ? 'linear-gradient(90deg, #3ac959 0%, #71d95d 62%, #f5b93b 100%)'
+                      : 'linear-gradient(90deg, #f59e0b 0%, #fbbf24 100%)',
                   }}
                 />
               </div>
               <span className="shrink-0 font-display text-[15px] font-extrabold text-[#1e1309]">{readyPct}%</span>
             </div>
+
+            {!canCreate ? (
+              <p className="mb-2.5 text-[12px] font-bold text-[#8a3b12]">
+                Cần hoàn thành: {missingItems.join(', ')}
+              </p>
+            ) : (
+              <div className="mb-2" />
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               {/* RESET CẤU HÌNH */}
@@ -796,9 +691,9 @@ export default function OwnerConfig() {
                 {/* TẠO PHÒNG */}
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !canCreate}
                   onClick={() => void submit()}
-                  className="inline-flex h-[46px] min-w-[168px] items-center justify-center gap-2 rounded-[13px] border-2 border-[#a84d0a] px-5 font-display text-[18px] font-extrabold tracking-wide text-white transition hover:-translate-y-0.5 hover:brightness-105 active:translate-y-0.5 disabled:opacity-60"
+                  className="inline-flex h-[46px] min-w-[168px] items-center justify-center gap-2 rounded-[13px] border-2 border-[#a84d0a] px-5 font-display text-[18px] font-extrabold tracking-wide text-white transition hover:-translate-y-0.5 hover:brightness-105 active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 disabled:grayscale-[35%] disabled:hover:translate-y-0"
                   style={{
                     background: 'linear-gradient(180deg, #ffc45e 0%, #f7922c 56%, #df6f15 100%)',
                     boxShadow: '0 4px 0 #9c4506, inset 0 2px 3px rgba(255,255,255,0.65)',
@@ -812,8 +707,6 @@ export default function OwnerConfig() {
                   </svg>
                   <span>{busy ? 'ĐANG TẠO...' : 'TẠO PHÒNG'}</span>
                 </button>
-
-
               </div>
             </div>
           </section>

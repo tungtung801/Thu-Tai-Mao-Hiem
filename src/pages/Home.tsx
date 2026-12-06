@@ -247,7 +247,7 @@ export default function Home() {
               className="absolute right-[19.5%] top-[0.8%] z-10 flex items-center gap-1.5 rounded-full border border-[#a7f7b4] bg-gradient-to-b from-[#5ce074] via-[#34bd52] to-[#1e963a] px-3 py-1 font-display text-[clamp(0.66rem,1vw,0.88rem)] font-extrabold text-white shadow-[0_0_16px_rgba(74,222,128,0.65)] transition hover:scale-105 hover:brightness-105 cursor-pointer"
               title={`Quay lại phòng ${resumeSession.code} (${resumeSession.label})`}
             >
-              <span>↩️ Quay lại phòng {resumeSession.code}</span>
+              <span>Quay lại phòng {resumeSession.code}</span>
               <span className="hidden opacity-90 sm:inline">({resumeSession.label})</span>
             </button>
           ) : null}

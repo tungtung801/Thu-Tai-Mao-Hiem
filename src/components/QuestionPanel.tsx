@@ -219,19 +219,19 @@ export function QuestionPanel({
           </>
         )}
 
-        {/* Hint Strip matching mockup 2 */}
-        <div className="mt-3 flex items-center justify-center gap-2 rounded-full border border-[#e6c274]/45 bg-[#24134a]/70 px-3 py-1.5 text-center text-[13px] font-extrabold text-[#fff0c2]">
-          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#ffe680] text-[#5c330d]">
-            <Check size={12} />
-          </span>
-          <span>
-            {revealing
-              ? `Đang giữ ${room.run_points} điểm — Rút tiếp hay Chốt điểm bảo toàn?`
-              : phase === 'choosing_risk'
-                ? `Trả lời đúng! Nhận ${room.pending_default_points} điểm — Chọn Mạo hiểm hay An toàn?`
-                : 'Trả lời đúng: Random 1-3 điểm'}
-          </span>
-        </div>
+        {/* Hint Strip (only shown after answering / while drawing) */}
+        {revealing || phase === 'choosing_risk' ? (
+          <div className="mt-3 flex items-center justify-center gap-2 rounded-full border border-[#e6c274]/45 bg-[#24134a]/70 px-3 py-1.5 text-center text-[13px] font-extrabold text-[#fff0c2]">
+            <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#ffe680] text-[#5c330d]">
+              <Check size={12} />
+            </span>
+            <span>
+              {revealing
+                ? `Đang giữ ${room.run_points} điểm — Rút tiếp hay Chốt điểm bảo toàn?`
+                : `Trả lời đúng! Nhận ${room.pending_default_points} điểm — Chọn Mạo hiểm hay An toàn?`}
+            </span>
+          </div>
+        ) : null}
 
         {/* Two Glossy 3D Action Buttons matching mockup 2 */}
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

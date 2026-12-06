@@ -27,6 +27,8 @@ export interface CreateRoomInput {
   maxPlayers: number
   teamCount: number
   totalRounds: number
+  playByRound?: boolean
+  questionsPerRound?: number
   questionSeconds: number
   questions: QuestionSet
 }
@@ -195,7 +197,11 @@ export async function createRoom(input: CreateRoomInput): Promise<{ room: Room; 
     active_tile_id: null,
     turn_phase: 'selecting_tile' as TurnPhase,
     pending_default_points: 0,
-    questions_json: input.questions,
+    questions_json: {
+      ...input.questions,
+      playByRound: input.playByRound ?? input.totalRounds > 0,
+      questionsPerRound: input.playByRound === false ? 0 : (input.questionsPerRound ?? input.questions.questionsPerRound ?? 0),
+    },
     opened_tiles: [] as number[],
     max_players: input.maxPlayers,
     team_count: input.teamCount,
@@ -548,6 +554,162 @@ export function subscribePresence(
   return () => {
     void client.removeChannel(channel)
   }
+}
+
+
+export interface HostLockController {
+  takeover: () => void
+  unsubscribe: () => void
+}
+
+interface HostPeer {
+  tabId: string
+  joinedAt: number
+  takeoverAt: number
+}
+
+function electHostWinner(peers: HostPeer[]): string | null {
+  if (peers.length === 0) return null
+  const sorted = [...peers].sort((a, b) => {
+    if (b.takeoverAt !== a.takeoverAt) return b.takeoverAt - a.takeoverAt
+    if (a.joinedAt !== b.joinedAt) return a.joinedAt - b.joinedAt
+    return a.tabId.localeCompare(b.tabId)
+  })
+  return sorted[0].tabId
+}
+
+/**
+ * Enforces strictly 1 active Host per room at any time using both:
+ *  - Supabase Realtime Presence (works across different devices / browsers)
+ *  - BroadcastChannel (instant lock between tabs in the same browser / offline mode)
+ * First tab wins by default; a blocked tab may explicitly call `takeover()` to claim Host
+ * and automatically lock out the previous tab.
+ */
+export function subscribeHostLock(
+  roomId: string,
+  tabId: string,
+  onLockChange: (lockedByOther: boolean) => void,
+): HostLockController {
+  let closed = false
+  let myState: HostPeer = { tabId, joinedAt: Date.now(), takeoverAt: 0 }
+  const localPeers = new Map<string, HostPeer>([[tabId, myState]])
+  let supaPeers: HostPeer[] = []
+
+  const recompute = () => {
+    if (closed) return
+    const merged = new Map<string, HostPeer>()
+    for (const peer of localPeers.values()) merged.set(peer.tabId, peer)
+    for (const peer of supaPeers) {
+      const prev = merged.get(peer.tabId)
+      if (!prev || peer.takeoverAt > prev.takeoverAt) merged.set(peer.tabId, peer)
+    }
+    const winner = electHostWinner(Array.from(merged.values()))
+    onLockChange(Boolean(winner && winner !== tabId))
+  }
+
+  /* ---- 1. BroadcastChannel for instant same-browser multi-tab enforcement ---- */
+  let bc: BroadcastChannel | null = null
+  const postBc = (type: string, payload?: HostPeer) => {
+    try {
+      bc?.postMessage({ type, peer: payload ?? myState })
+    } catch {
+      /* ignore */
+    }
+  }
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      bc = new BroadcastChannel(`ttmh:host-lock:${roomId}`)
+      bc.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as { type?: string; peer?: HostPeer } | null
+        if (!msg?.peer || msg.peer.tabId === tabId) return
+        if (msg.type === 'bye') {
+          localPeers.delete(msg.peer.tabId)
+          recompute()
+          return
+        }
+        localPeers.set(msg.peer.tabId, msg.peer)
+        if (msg.type === 'hello') {
+          postBc('state', myState)
+        }
+        recompute()
+      }
+      postBc('hello', myState)
+    } catch {
+      bc = null
+    }
+  }
+
+  /* ---- 2. Supabase Realtime Presence for cross-device enforcement ---- */
+  const client = supabase
+  let channel: RealtimeChannel | null = null
+  if (hasSupabase && client) {
+    channel = client.channel(`host-lock:${roomId}`, { config: { presence: { key: tabId } } })
+    const readPresence = () => {
+      if (!channel) return
+      const state = channel.presenceState() as Record<string, Array<Partial<HostPeer>>>
+      const list: HostPeer[] = []
+      for (const [key, metas] of Object.entries(state)) {
+        const latest = metas[metas.length - 1]
+        list.push({
+          tabId: typeof latest?.tabId === 'string' ? latest.tabId : key,
+          joinedAt: typeof latest?.joinedAt === 'number' ? latest.joinedAt : Date.now(),
+          takeoverAt: typeof latest?.takeoverAt === 'number' ? latest.takeoverAt : 0,
+        })
+      }
+      supaPeers = list
+      recompute()
+    }
+
+    channel
+      .on('presence', { event: 'sync' }, readPresence)
+      .on('presence', { event: 'join' }, readPresence)
+      .on('presence', { event: 'leave' }, readPresence)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED' && channel && !closed) {
+          void channel.track(myState)
+          readPresence()
+        }
+      })
+  }
+
+  const onUnload = () => {
+    postBc('bye', myState)
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeunload', onUnload)
+  }
+
+  const takeover = () => {
+    if (closed) return
+    myState = { ...myState, takeoverAt: Date.now() }
+    localPeers.set(tabId, myState)
+    postBc('takeover', myState)
+    if (channel) {
+      void channel.track(myState)
+    }
+    recompute()
+  }
+
+  const unsubscribe = () => {
+    if (closed) return
+    closed = true
+    postBc('bye', myState)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('beforeunload', onUnload)
+    }
+    try {
+      bc?.close()
+    } catch {
+      /* ignore */
+    }
+    bc = null
+    if (channel && client) {
+      void client.removeChannel(channel)
+    }
+    channel = null
+  }
+
+  return { takeover, unsubscribe }
 }
 
 export function trackOwnerRoom(code: string, token: string) {
