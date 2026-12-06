@@ -6,7 +6,7 @@ import { Button, Modal, Spinner, Toast, GoldPanel } from '../components/ui'
 import { TileGrid, BoardProgress } from '../components/TileGrid'
 import { Copy, Play, Trophy, Users, Home, Bolt, Refresh, Check } from '../components/Icons'
 import { clearPlayerSession, readPlayerSession, readHostSession } from '../lib/session'
-import { totalTiles, roundNumber, leaderboard, countBuff, isPlayByRound, getQuestionsPerRound, MAX_DRAWS_PER_TURN } from '../lib/game-types'
+import { totalTiles, roundNumber, leaderboard, countBuff, isPlayByRound, getQuestionsPerRound, getRoundMeta, MAX_CONSECUTIVE_PICK_TIMEOUTS, MAX_DRAWS_PER_TURN, PICK_TIMEOUT_SECONDS, STEAL_ANSWER_SECONDS, STEAL_BUZZ_SECONDS } from '../lib/game-types'
 import { copyTextSafe, PLAYER_ID_KEY, subscribeHostLock } from '../lib/store'
 import { hasSupabase } from '../lib/supabase'
 import { sfx } from '../lib/sfx'
@@ -199,22 +199,37 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
   const reachedMaxDraws = Boolean(room && room.turn_phase === 'drawing_card' && drawCount >= MAX_DRAWS_PER_TURN)
   const canDrawMore = Boolean(canDraw && !reachedMaxDraws)
 
+  const roundMeta = useMemo(() => (room ? getRoundMeta(room) : null), [room])
+  const activeSteal = roundMeta?.steal ?? null
+  const isStealBuzzing = Boolean(room && room.status === 'playing' && room.turn_phase === 'selecting_tile' && activeSteal && !activeSteal.activeResponderId)
+  const isStealAnswering = Boolean(room && room.status === 'playing' && room.turn_phase === 'answering' && activeSteal?.activeResponderId)
+  const isPickCountdown = Boolean(room && room.status === 'playing' && room.turn_phase === 'selecting_tile' && !activeSteal && room.current_turn_player_id)
+
   const isCountingDown = Boolean(
-    room && room.turn_phase === 'answering' && !room.reveal_at,
+    room &&
+      room.status === 'playing' &&
+      ((room.turn_phase === 'answering' && !room.reveal_at) || isPickCountdown || isStealBuzzing),
   )
-  const configuredSeconds = room?.question_seconds ?? 30
+  const activeCountdownLimit = isStealBuzzing
+    ? STEAL_BUZZ_SECONDS
+    : isStealAnswering
+      ? STEAL_ANSWER_SECONDS
+      : isPickCountdown
+        ? PICK_TIMEOUT_SECONDS
+        : (room?.question_seconds ?? 30)
+
   const secondsLeft = useCountdown(
     isCountingDown,
-    configuredSeconds,
+    activeCountdownLimit,
     room?.turn_started_at ?? null,
   )
 
   const displayClock = useMemo(() => {
-    const s = isCountingDown ? Math.max(0, secondsLeft) : Math.max(0, configuredSeconds)
+    const s = isCountingDown ? Math.max(0, secondsLeft) : Math.max(0, room?.question_seconds ?? 30)
     const mm = String(Math.floor(s / 60)).padStart(2, '0')
     const ss = String(s % 60).padStart(2, '0')
     return `${mm}:${ss}`
-  }, [isCountingDown, secondsLeft, configuredSeconds])
+  }, [isCountingDown, secondsLeft, room?.question_seconds])
 
   const isClockUrgent = isCountingDown && secondsLeft <= 10
   const isClockCritical = isCountingDown && secondsLeft <= 5
@@ -231,15 +246,36 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
     return () => window.clearTimeout(timer)
   }, [room?.turn_phase, room?.turn_number, room?.current_turn_player_id, reachedMaxDraws, myTurn, playerId, mode, isOwner, run, api])
 
-  /* Auto-timeout when question countdown reaches 0 */
+  /* Auto-pick random remaining question when 15s pick timeout expires */
+  useEffect(() => {
+    if (!room || !isPickCountdown) return
+    if (!myTurn && !(mode === 'host' && isOwner)) return
+    if (secondsLeft > 0) return
+    const deadline = new Date(room.turn_started_at).getTime() + PICK_TIMEOUT_SECONDS * 1000
+    if (Date.now() < deadline) return
+    void run((r, p) => api.timeoutPickTile(r, p), { confirm: false })
+  }, [room?.turn_phase, room?.turn_number, room?.turn_started_at, isPickCountdown, myTurn, mode, isOwner, secondsLeft, run, api])
+
+  /* Auto-cancel leftover question when 15s steal buzz window expires with nobody buzzing */
+  useEffect(() => {
+    if (!room || !isStealBuzzing) return
+    if (!(mode === 'host' && isOwner) && !playerId) return
+    if (secondsLeft > 0) return
+    const deadline = new Date(room.turn_started_at).getTime() + STEAL_BUZZ_SECONDS * 1000
+    if (Date.now() < deadline) return
+    void run((r, p) => api.timeoutStealBuzz(r, p), { confirm: false })
+  }, [room?.turn_phase, room?.turn_number, room?.turn_started_at, isStealBuzzing, mode, isOwner, playerId, secondsLeft, run, api])
+
+  /* Auto-timeout when question countdown reaches 0 (normal or 15s steal answer) */
   useEffect(() => {
     if (!room || room.turn_phase !== 'answering' || room.reveal_at) return
     if (!myTurn && !(mode === 'host' && isOwner)) return
     if (secondsLeft > 0) return
-    const deadline = new Date(room.turn_started_at).getTime() + room.question_seconds * 1000
+    const limit = isStealAnswering ? STEAL_ANSWER_SECONDS : room.question_seconds
+    const deadline = new Date(room.turn_started_at).getTime() + limit * 1000
     if (Date.now() < deadline) return
     void run((r, p) => api.timeoutQuestion(r, p), { confirm: false })
-  }, [room?.turn_phase, room?.reveal_at, room?.turn_number, room?.turn_started_at, room?.question_seconds, myTurn, mode, isOwner, secondsLeft, run, api])
+  }, [room?.turn_phase, room?.reveal_at, room?.turn_number, room?.turn_started_at, room?.question_seconds, isStealAnswering, myTurn, mode, isOwner, secondsLeft, run, api])
 
   const onPick = useCallback(
     async (tile: number) => {
@@ -309,6 +345,12 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
     },
     [playerId, busy, run, api],
   )
+
+  const onBuzzSteal = useCallback(async () => {
+    if (!playerId || busy) return
+    sfx.click()
+    await run((r, p) => api.buzzSteal(r, p, playerId))
+  }, [playerId, busy, run, api])
 
   const copyInvite = useCallback(async () => {
     const link = `${window.location.origin}/?room=${upper}`
@@ -439,9 +481,13 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
       ? 'Phòng chờ'
       : isFinished
         ? 'Kết thúc'
-        : room.turn_phase === 'selecting_tile'
-          ? 'Chọn ô số'
-          : `Câu hỏi ${room.active_tile_id ?? 1}`
+        : isStealBuzzing
+          ? `Câu hỏi cướp #${activeSteal?.tileId ?? ''}`
+          : room.turn_phase === 'selecting_tile'
+            ? 'Chọn ô số'
+            : isStealAnswering
+              ? `Cướp Câu ${room.active_tile_id ?? 1}`
+              : `Câu hỏi ${room.active_tile_id ?? 1}`
 
   const rewardBannerText =
     room.turn_phase === 'drawing_card'
@@ -738,6 +784,11 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                       BẠN
                     </span>
                   ) : null}
+                  {roundMeta?.excludedPlayerIds.includes(player.id) ? (
+                    <span className="absolute bottom-1 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full bg-rose-700/90 px-2 py-0.5 text-[9.5px] font-black text-white shadow">
+                      NGHỈ ROUND NÀY
+                    </span>
+                  ) : null}
                   {playerHasShield ? (
                     <span
                       aria-hidden="true"
@@ -892,23 +943,26 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               </span>
             </div>
           ) : isCorrectReveal ? (
-            <div className="pointer-events-none relative z-20 mx-auto -mb-[38px] flex min-h-[78px] w-[94%] max-w-[660px] items-center justify-center px-[12%] py-2 text-center sm:-mb-[46px] sm:min-h-[96px]">
+            <div className="pointer-events-none relative z-20 mx-auto -mb-[38px] flex min-h-[78px] w-[94%] max-w-[660px] items-center justify-between px-[15%] py-2 sm:-mb-[46px] sm:min-h-[96px]">
               <img
                 src={mascots.gameRibbonCorrect}
                 alt=""
                 draggable={false}
                 className="absolute inset-0 h-full w-full object-fill drop-shadow-[0_4px_18px_rgba(34,197,94,0.55)]"
               />
-              <div className="relative z-10 flex flex-col items-center justify-center leading-tight">
-                <span className="font-display text-[20px] font-black tracking-wide text-[#ffea54] [text-shadow:0_2px_0_#14532d,0_0_12px_rgba(255,234,84,0.5)] sm:text-[28px]">
-                  ĐÚNG RỒI!
-                </span>
-                <span className="mt-0.5 font-display text-[13px] font-extrabold text-white [text-shadow:0_2px_3px_rgba(0,0,0,0.75)] sm:text-[18px]">
-                  {room.turn_phase === 'stealing'
-                    ? 'Chọn 1 đối thủ để trộm điểm!'
-                    : room.turn_phase === 'drawing_card'
-                      ? `Đang tích lũy +${awardedPoints} ĐIỂM vòng này`
-                      : `Bạn nhận ngẫu nhiên +${awardedPoints} ĐIỂM`}
+              <div className="relative z-10 flex w-full items-center justify-between gap-4">
+                <div className="flex flex-col items-start text-left leading-tight">
+                  <span className="font-display text-[22px] font-black tracking-wide text-white [text-shadow:0_2px_0_#14532d,0_2px_6px_rgba(0,0,0,0.45)] sm:text-[30px]">
+                    ĐÚNG RỒI!
+                  </span>
+                  <span className="mt-0.5 font-display text-[12px] font-extrabold text-[#e8ffe8] [text-shadow:0_2px_3px_rgba(0,0,0,0.65)] sm:text-[15px]">
+                    {room.turn_phase === 'drawing_card'
+                      ? 'Điểm đang tích lũy vòng này'
+                      : 'Chọn Mạo hiểm hoặc An toàn'}
+                  </span>
+                </div>
+                <span className="shrink-0 font-display text-[38px] font-black leading-none tracking-tight text-[#ffe84a] [-webkit-text-stroke:2px_#14532d] [paint-order:stroke_fill] [text-shadow:0_4px_0_#14532d,0_0_20px_rgba(255,232,74,0.85)] sm:text-[54px]">
+                  +{awardedPoints}
                 </span>
               </div>
             </div>
@@ -1053,9 +1107,87 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                   </Button>
                 </div>
               </div>
+            ) : isStealBuzzing && activeSteal ? (
+              /* -------- STATE 3B: LEFTOVER QUESTION -> CÂU HỎI CƯỚP (15s BUZZ WINDOW) -------- */
+              <div className="flex flex-col items-center gap-4 py-3 text-center">
+                <div className="rounded-full border border-[#ffd966]/70 bg-[#3a1a78]/90 px-4 py-1 font-display text-[13px] font-extrabold uppercase tracking-wider text-[#ffea75]">
+                  CÂU HỎI DƯ • CHẾ ĐỘ CƯỚP QUYỀN TRẢ LỜI
+                </div>
+                <h2 className="font-display text-[22px] font-black text-white drop-shadow sm:text-[28px]">
+                  Câu hỏi {activeSteal.tileId} — Ai bấm nhanh nhất sẽ được trả lời!
+                </h2>
+                <p className="max-w-lg text-[14px] font-bold text-[#e5dcff]/90">
+                  Còn <span className="text-[#ffea75]">{secondsLeft} giây</span> để bấm cướp. Trả lời đúng được rút thẻ Mạo hiểm tối đa {MAX_DRAWS_PER_TURN} lần; sai hoặc hết 15s sẽ chuyển cho người bấm nhanh tiếp theo.
+                </p>
+
+                {mode === 'player' && playerId ? (
+                  roundMeta?.excludedPlayerIds.includes(playerId) ? (
+                    <div className="rounded-2xl border border-rose-400/50 bg-rose-950/60 px-5 py-3 font-display text-[15px] font-extrabold text-rose-200">
+                      Bạn đang nghỉ ở Round này — sẽ chơi lại ở Round tiếp theo.
+                    </div>
+                  ) : activeSteal.failedIds.includes(playerId) ? (
+                    <div className="rounded-2xl border border-rose-400/50 bg-rose-950/60 px-5 py-3 font-display text-[15px] font-extrabold text-rose-200">
+                      Bạn đã mất quyền cướp câu hỏi này — đang chờ người chơi khác...
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onBuzzSteal()}
+                      className="mt-1 inline-flex min-h-[64px] w-full max-w-[360px] cursor-pointer items-center justify-center rounded-[18px] border-[3px] border-[#fff0a6] bg-gradient-to-b from-[#ff7a2f] via-[#e83f25] to-[#b51818] px-8 py-3 font-display text-[22px] font-black uppercase tracking-wide text-white shadow-[0_6px_0_#6b0d0d,0_0_28px_rgba(255,100,40,0.75)] transition hover:scale-[1.03] active:translate-y-0.5 disabled:opacity-60 sm:text-[26px]"
+                    >
+                      BẤM CƯỚP NGAY!
+                    </button>
+                  )
+                ) : (
+                  <div className="rounded-2xl border border-[#f5cd70]/50 bg-[#24134f]/80 px-5 py-2.5 font-display text-[15px] font-extrabold text-[#ffea85]">
+                    Đang chờ người chơi bấm cướp ({secondsLeft}s)...
+                  </div>
+                )}
+
+                {activeSteal.failedIds.length > 0 ? (
+                  <p className="text-[12.5px] font-bold text-rose-200/85">
+                    Đã mất quyền cướp:{' '}
+                    {activeSteal.failedIds
+                      .map((id) => players.find((pl) => pl.id === id)?.name ?? 'Người chơi')
+                      .join(', ')}
+                  </p>
+                ) : null}
+              </div>
             ) : room.turn_phase === 'selecting_tile' ? (
               /* -------- STATE 3: TILE SELECTION BOARD -------- */
               <div className="relative flex flex-col gap-3.5">
+                {mode === 'host' && isOwner && roundMeta ? (
+                  (() => {
+                    const afkPlayers = players.filter(
+                      (pl) =>
+                        (roundMeta.pickTimeouts[pl.id] ?? 0) >= MAX_CONSECUTIVE_PICK_TIMEOUTS &&
+                        !roundMeta.excludedPlayerIds.includes(pl.id),
+                    )
+                    if (afkPlayers.length === 0) return null
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-400/70 bg-rose-950/75 px-3.5 py-2 text-left">
+                        <span className="text-[12.5px] font-extrabold text-rose-100">
+                          Quá giờ chọn câu 2 lần liên tiếp:{' '}
+                          {afkPlayers.map((pl) => pl.name).join(', ')}
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {afkPlayers.map((pl) => (
+                            <button
+                              key={pl.id}
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void run((r, p) => api.excludePlayerFromRound(r, p, pl.id))}
+                              className="cursor-pointer rounded-lg border border-rose-300 bg-rose-600 px-2.5 py-1 font-display text-[12px] font-extrabold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                            >
+                              Loại {pl.name} khỏi Round
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })()
+                ) : null}
                 {isBurstOverlay && recentBurstCard ? (
                   <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center rounded-[18px] bg-[#160830]/75 px-2 backdrop-blur-[2px]">
                     <div className="relative flex min-h-[265px] w-full max-w-[520px] flex-col items-center justify-center px-10 py-9 text-center animate-[popIn_0.24s_ease-out] sm:min-h-[300px] sm:px-14">
@@ -1393,6 +1525,47 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
                     </div>
                   </div>
                 ) : null}
+                {/* Steal Queue Banner & Secondary Buzz Button when answering a Câu hỏi cướp */}
+                {isStealAnswering && activeSteal ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#ffd966]/70 bg-[#3a1a78]/85 px-3.5 py-2">
+                    <div className="text-left text-[12.5px] font-extrabold text-[#fff2c2] sm:text-[13.5px]">
+                      <span>
+                        CÂU HỎI CƯỚP • Đang trả lời:{' '}
+                        <strong className="text-[#ffea54]">{currentName ?? 'Người chơi'}</strong> ({secondsLeft}s)
+                      </span>
+                      {activeSteal.queue.length > 1 ? (
+                        <span className="ml-2 text-[#d8c8ff]">
+                          • Hàng chờ:{' '}
+                          {activeSteal.queue
+                            .slice(1)
+                            .map((id, i) => `#${i + 2} ${players.find((pl) => pl.id === id)?.name ?? ''}`)
+                            .join(', ')}
+                        </span>
+                      ) : null}
+                    </div>
+                    {mode === 'player' &&
+                    playerId &&
+                    playerId !== activeSteal.activeResponderId &&
+                    !roundMeta?.excludedPlayerIds.includes(playerId) &&
+                    !activeSteal.failedIds.includes(playerId) ? (
+                      activeSteal.queue.includes(playerId) ? (
+                        <span className="rounded-full border border-[#a7f3d0] bg-emerald-700/80 px-3 py-1 font-display text-[12px] font-extrabold text-white">
+                          Đã xếp hàng cướp (#{activeSteal.queue.indexOf(playerId) + 1})
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void onBuzzSteal()}
+                          className="cursor-pointer rounded-full border-2 border-[#ffe680] bg-gradient-to-b from-[#ff7a2f] to-[#d92626] px-3.5 py-1 font-display text-[12.5px] font-black text-white shadow transition hover:scale-105 disabled:opacity-50"
+                        >
+                          BẤM CƯỚP (XẾP HÀNG)
+                        </button>
+                      )
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {/* Question Prompt (auto-expands cleanly for any length) */}
                 <h2 className="px-1 text-center font-display text-[19px] font-extrabold leading-snug text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.45)] sm:text-[25px]">
                   {activeQuestion.question}
@@ -1839,6 +2012,39 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
       {/* ================= HOST CONTROLS MODAL ================= */}
       <Modal open={hostMenuOpen} onClose={() => setHostMenuOpen(false)} className="max-w-xs">
         <GoldPanel title="ĐIỀU KHIỂN CHỦ PHÒNG" bodyClassName="space-y-2">
+          {roundMeta &&
+          players.some(
+            (pl) =>
+              (roundMeta.pickTimeouts[pl.id] ?? 0) >= MAX_CONSECUTIVE_PICK_TIMEOUTS &&
+              !roundMeta.excludedPlayerIds.includes(pl.id),
+          ) ? (
+            <div className="space-y-1.5 rounded-xl border border-rose-300 bg-rose-50 p-2">
+              <p className="text-[11.5px] font-extrabold text-rose-800">
+                Quá giờ chọn câu 2 lần liên tiếp:
+              </p>
+              {players
+                .filter(
+                  (pl) =>
+                    (roundMeta.pickTimeouts[pl.id] ?? 0) >= MAX_CONSECUTIVE_PICK_TIMEOUTS &&
+                    !roundMeta.excludedPlayerIds.includes(pl.id),
+                )
+                .map((pl) => (
+                  <Button
+                    key={pl.id}
+                    variant="red"
+                    size="sm"
+                    className="w-full"
+                    loading={busy}
+                    onClick={() => {
+                      setHostMenuOpen(false)
+                      void run((r, p) => api.excludePlayerFromRound(r, p, pl.id))
+                    }}
+                  >
+                    Loại {pl.name} khỏi Round
+                  </Button>
+                ))}
+            </div>
+          ) : null}
           {room.status === 'waiting' ? (
             <Button
               variant="green"

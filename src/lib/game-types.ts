@@ -31,6 +31,25 @@ export interface Question {
   explanation?: string
 }
 
+export interface StealState {
+  tileId: number
+  buzzStartedAt: string
+  queue: string[]
+  failedIds: string[]
+  activeResponderId: string | null
+}
+
+export interface RoundMeta {
+  /** Consecutive pick-timeout count per player in the current Round (reset on new Round) */
+  pickTimeouts: Record<string, number>
+  /** Players removed by Host from the current Round after 2 consecutive pick timeouts (restored next Round) */
+  excludedPlayerIds: string[]
+  /** Players who already completed their regular turn in the current Round */
+  actedPlayerIds: string[]
+  /** Active leftover "Câu hỏi cướp" state, or null during normal turns */
+  steal: StealState | null
+}
+
 export interface QuestionSet {
   title: string
   questions: Question[]
@@ -38,6 +57,46 @@ export interface QuestionSet {
   playByRound?: boolean
   /** Number of questions answered per round before advancing to the next round */
   questionsPerRound?: number
+  /** Per-round runtime metadata (pick timeouts, exclusions, leftover steal state) */
+  roundMeta?: RoundMeta
+}
+
+export const PICK_TIMEOUT_SECONDS = 15
+export const STEAL_BUZZ_SECONDS = 15
+export const STEAL_ANSWER_SECONDS = 15
+export const MAX_CONSECUTIVE_PICK_TIMEOUTS = 2
+
+export const emptyRoundMeta = (): RoundMeta => ({
+  pickTimeouts: {},
+  excludedPlayerIds: [],
+  actedPlayerIds: [],
+  steal: null,
+})
+
+export function getRoundMeta(room: Pick<Room, 'questions_json'>): RoundMeta {
+  const raw = room.questions_json?.roundMeta
+  if (!raw) return emptyRoundMeta()
+  return {
+    pickTimeouts: raw.pickTimeouts && typeof raw.pickTimeouts === 'object' ? { ...raw.pickTimeouts } : {},
+    excludedPlayerIds: Array.isArray(raw.excludedPlayerIds) ? [...raw.excludedPlayerIds] : [],
+    actedPlayerIds: Array.isArray(raw.actedPlayerIds) ? [...raw.actedPlayerIds] : [],
+    steal: raw.steal
+      ? {
+          tileId: Number(raw.steal.tileId),
+          buzzStartedAt: String(raw.steal.buzzStartedAt ?? ''),
+          queue: Array.isArray(raw.steal.queue) ? [...raw.steal.queue] : [],
+          failedIds: Array.isArray(raw.steal.failedIds) ? [...raw.steal.failedIds] : [],
+          activeResponderId: raw.steal.activeResponderId ?? null,
+        }
+      : null,
+  }
+}
+
+export function withRoundMeta(room: Pick<Room, 'questions_json'>, meta: RoundMeta): QuestionSet {
+  return {
+    ...room.questions_json,
+    roundMeta: meta,
+  }
 }
 
 /** Stored in `players.buffs` (jsonb) — kept for schema compatibility. */
@@ -391,4 +450,21 @@ export const roundNumber = (
   const completed = Math.max(0, room.turns_completed ?? 0)
   const current = Math.floor(completed / perRound) + 1
   return room.total_rounds > 0 ? Math.min(room.total_rounds, current) : current
+}
+
+/** Tile IDs belonging to the current Round (or all tiles when Play-by-Round is OFF). */
+export function getCurrentRoundTiles(
+  room: Pick<Room, 'total_rounds' | 'turns_completed' | 'team_count' | 'questions_json'>,
+  playerCount?: number,
+): number[] {
+  const total = questionCount(room)
+  if (!isPlayByRound(room)) {
+    return Array.from({ length: total }, (_, i) => i + 1)
+  }
+  const perRound = getQuestionsPerRound(room, playerCount)
+  const curRound = roundNumber(room, playerCount)
+  const startTile = (curRound - 1) * perRound + 1
+  const endTile = Math.min(total, curRound * perRound)
+  if (endTile < startTile) return []
+  return Array.from({ length: endTile - startTile + 1 }, (_, i) => startTile + i)
 }

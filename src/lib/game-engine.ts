@@ -12,14 +12,23 @@ import {
   countBuff,
   createShuffledDeck,
   drawFromDeck,
+  emptyRoundMeta,
+  getCurrentRoundTiles,
   getQuestion,
   getQuestionsPerRound,
+  getRoundMeta,
   isPlayByRound,
+  MAX_CONSECUTIVE_PICK_TIMEOUTS,
   MAX_DRAWS_PER_TURN,
   nextPlayer,
+  PICK_TIMEOUT_SECONDS,
   rollAnswerPoints,
   rollTrapPenalty,
+  STEAL_ANSWER_SECONDS,
+  STEAL_BUZZ_SECONDS,
+  withRoundMeta,
 } from './game-types'
+import { randomInt } from './random'
 
 /* ================================================================== *
  * Pure game engine — 4-rule Push-Your-Luck + Fisher-Yates Deck
@@ -90,6 +99,7 @@ export function startGame(room: Room, players: Player[]): EngineResult {
       active_tile_id: null,
       pending_default_points: 0,
       opened_tiles: [],
+      questions_json: withRoundMeta(room, emptyRoundMeta()),
       correct_index: null,
       last_choice: null,
       doubled_for_player: null,
@@ -147,7 +157,6 @@ function advance(
   },
 ): EngineResult {
   const ordered = [...players].sort((a, b) => a.turn_order - b.turn_order)
-  const next = nextPlayer(ordered, room.current_turn_player_id)
   const openedTiles = opts.room?.opened_tiles ?? room.opened_tiles
   const atLeastOneTileLeft = openedTiles.length < room.questions_json.questions.length
   const nextTurnsCompleted = (room.turns_completed ?? 0) + 1
@@ -156,10 +165,79 @@ function advance(
   const perRound = roundMode ? getQuestionsPerRound(room, ordered.length) : Math.max(1, ordered.length)
   const maxTurns = roundMode ? room.total_rounds * perRound : Infinity
   const reachedMaxRounds = roundMode && nextTurnsCompleted >= maxTurns
-  const finished = !next || !atLeastOneTileLeft || reachedMaxRounds
+  const finished = ordered.length === 0 || !atLeastOneTileLeft || reachedMaxRounds
 
   const isNewRound = !finished && nextTurnsCompleted > 0 && nextTurnsCompleted % perRound === 0
   const nextRoundNum = roundMode && isNewRound ? Math.floor(nextTurnsCompleted / perRound) + 1 : null
+
+  // Per-round metadata: reset on new round, otherwise track acted players & leftover Câu hỏi cướp
+  const prevMeta = getRoundMeta(room)
+  let nextMeta = isNewRound
+    ? emptyRoundMeta()
+    : {
+        ...prevMeta,
+        steal: null as ReturnType<typeof getRoundMeta>['steal'],
+      }
+
+  if (!isNewRound && !finished && roundMode && !prevMeta.steal && room.current_turn_player_id) {
+    if (!nextMeta.actedPlayerIds.includes(room.current_turn_player_id)) {
+      nextMeta = {
+        ...nextMeta,
+        actedPlayerIds: [...nextMeta.actedPlayerIds, room.current_turn_player_id],
+      }
+    }
+  }
+
+  const activePlayers = isNewRound
+    ? ordered
+    : ordered.filter((p) => !nextMeta.excludedPlayerIds.includes(p.id))
+
+  let nextTurnPlayerId: string | null = null
+  let nextActiveTileId: number | null = null
+  let stealBannerMsg: string | null = null
+
+  if (!finished) {
+    if (isNewRound) {
+      nextTurnPlayerId = ordered[0]?.id ?? null
+    } else if (roundMode) {
+      const roundTiles = getCurrentRoundTiles(
+        { ...room, turns_completed: nextTurnsCompleted },
+        ordered.length,
+      )
+      const remainingInRound = roundTiles.filter((t) => !openedTiles.includes(t))
+      const allActiveActed =
+        activePlayers.length === 0 || activePlayers.every((p) => nextMeta.actedPlayerIds.includes(p.id))
+
+      if (remainingInRound.length > 0 && allActiveActed && activePlayers.length > 0) {
+        // Leftover question -> Câu hỏi cướp!
+        const stealTileId = remainingInRound[0]
+        nextMeta = {
+          ...nextMeta,
+          steal: {
+            tileId: stealTileId,
+            buzzStartedAt: nowIso(),
+            queue: [],
+            failedIds: [],
+            activeResponderId: null,
+          },
+        }
+        nextTurnPlayerId = null
+        nextActiveTileId = stealTileId
+        stealBannerMsg = `Câu hỏi cướp (Câu ${stealTileId}) — Ai bấm nhanh nhất trong 15s sẽ được trả lời!`
+      } else {
+        const pool = activePlayers.length > 0 ? activePlayers : ordered
+        const notYetActed = pool.filter((p) => !nextMeta.actedPlayerIds.includes(p.id))
+        const candidate =
+          notYetActed.length > 0
+            ? nextPlayer(notYetActed, room.current_turn_player_id) ?? notYetActed[0]
+            : nextPlayer(pool, room.current_turn_player_id)
+        nextTurnPlayerId = candidate?.id ?? null
+      }
+    } else {
+      const pool = activePlayers.length > 0 ? activePlayers : ordered
+      nextTurnPlayerId = nextPlayer(pool, room.current_turn_player_id)?.id ?? null
+    }
+  }
 
   // Quy tắc Khiên: chỉ tồn tại theo vòng — sang vòng mới thì reset Khiên & xáo lại bộ bài mới
   const mergedPatches = new Map<string, PlayerPatch>()
@@ -187,16 +265,18 @@ function advance(
     : null
   const finalNoticeText = newRoundMsg
     ? newRoundMsg
-    : anyShieldReset
-      ? `${opts.noticeText} • Sang vòng mới: đã reset Khiên.`
-      : opts.noticeText
+    : stealBannerMsg
+      ? stealBannerMsg
+      : anyShieldReset
+        ? `${opts.noticeText} • Sang vòng mới: đã reset Khiên.`
+        : opts.noticeText
 
   return {
     room: {
-      current_turn_player_id: finished ? null : next?.id ?? null,
+      current_turn_player_id: finished ? null : nextTurnPlayerId,
       turn_phase: finished ? 'game_over' : 'selecting_tile',
       status: finished ? 'finished' : room.status,
-      active_tile_id: null,
+      active_tile_id: finished ? null : nextActiveTileId,
       pending_default_points: 0,
       correct_index: null,
       last_choice: null,
@@ -208,17 +288,18 @@ function advance(
       turn_started_at: nowIso(),
       reveal_at: null,
       last_card: opts.card ?? null,
+      questions_json: withRoundMeta(room, nextMeta),
       ...(isNewRound ? { deck: createShuffledDeck(ordered.length) } : opts.deck ? { deck: opts.deck } : {}),
       ...(finished
         ? notice(finishMsg, 'gold')
-        : notice(finalNoticeText, nextRoundNum ? 'gold' : opts.tone)),
+        : notice(finalNoticeText, nextRoundNum || stealBannerMsg ? 'gold' : opts.tone)),
       ...opts.room,
     },
     players: Array.from(mergedPatches.values()),
     log: opts.log ?? {
-      action: nextRoundNum ? 'new_round' : 'turn',
+      action: nextRoundNum ? 'new_round' : stealBannerMsg ? 'steal_start' : 'turn',
       message: finished ? finishMsg : finalNoticeText,
-      tone: nextRoundNum ? 'gold' : opts.tone,
+      tone: nextRoundNum || stealBannerMsg ? 'gold' : opts.tone,
     },
   }
 }
@@ -229,10 +310,16 @@ function advance(
 
 export function pickTile(room: Room, players: Player[], actorId: string, tileId: number): EngineResult {
   guard(room, actorId, 'selecting_tile')
+  const meta = getRoundMeta(room)
+  if (meta.steal) throw new IllegalMove('Đang ở câu hỏi cướp — hãy bấm nút Cướp!')
   if (room.opened_tiles.includes(tileId)) throw new IllegalMove('Ô này đã được mở rồi.')
   const question = getQuestion(room, tileId)
   if (!question) throw new IllegalMove('Ô số không tồn tại.')
   const me = playerById(players, actorId)
+  const nextMeta = {
+    ...meta,
+    pickTimeouts: { ...meta.pickTimeouts, [actorId]: 0 },
+  }
 
   return {
     room: {
@@ -244,14 +331,381 @@ export function pickTile(room: Room, players: Player[], actorId: string, tileId:
       run_points: 0,
       last_card: null,
       reveal_at: null,
+      questions_json: withRoundMeta(room, nextMeta),
       turn_number: room.turn_number + 1,
       turn_started_at: nowIso(),
-      ...notice(`📖 ${me?.name ?? 'Người chơi'} mở ô số ${tileId} — trả lời nào!`, 'info'),
+      ...notice(`${me?.name ?? 'Người chơi'} mở ô số ${tileId} — trả lời nào!`, 'info'),
     },
     players: [],
     log: {
       action: 'open_tile',
       message: `📖 ${me?.name ?? 'Người chơi'} mở ô số ${tileId}`,
+      tone: 'info',
+    },
+  }
+}
+
+/**
+ * Rule: 15s Pick Timeout — auto-pick a random remaining question in the current Round,
+ * increment consecutive pickTimeouts for this player, and start the answer countdown.
+ */
+export function timeoutPickTile(room: Room, players: Player[]): EngineResult {
+  if (room.status !== 'playing' || room.turn_phase !== 'selecting_tile') {
+    throw new IllegalMove('Không ở trạng thái chọn câu hỏi.')
+  }
+  const meta = getRoundMeta(room)
+  if (meta.steal) {
+    throw new IllegalMove('Đang ở chế độ câu hỏi cướp.')
+  }
+  if (!room.current_turn_player_id) {
+    throw new IllegalMove('Không xác định được người chơi giữ lượt.')
+  }
+  const deadline = new Date(room.turn_started_at).getTime() + PICK_TIMEOUT_SECONDS * 1000
+  if (Date.now() < deadline) {
+    throw new IllegalMove('Chưa hết 15 giây chọn câu hỏi.')
+  }
+
+  const actorId = room.current_turn_player_id
+  const me = playerById(players, actorId)
+  const roundTiles = getCurrentRoundTiles(room, players.length)
+  const remaining = roundTiles.filter((t) => !room.opened_tiles.includes(t))
+  if (remaining.length === 0) {
+    throw new IllegalMove('Không còn câu hỏi nào trong Round này.')
+  }
+  const randomTile = remaining[randomInt(remaining.length)]
+  const nextCount = (meta.pickTimeouts[actorId] ?? 0) + 1
+  const nextMeta = {
+    ...meta,
+    pickTimeouts: { ...meta.pickTimeouts, [actorId]: nextCount },
+  }
+  const afkWarning =
+    nextCount >= MAX_CONSECUTIVE_PICK_TIMEOUTS
+      ? ` (${me?.name ?? 'Người chơi'} đã quá giờ chọn câu ${nextCount} lần liên tiếp — Host có thể loại khỏi Round này)`
+      : ''
+
+  return {
+    room: {
+      active_tile_id: randomTile,
+      turn_phase: 'answering',
+      correct_index: null,
+      last_choice: null,
+      pending_default_points: 0,
+      run_points: 0,
+      last_card: null,
+      reveal_at: null,
+      questions_json: withRoundMeta(room, nextMeta),
+      turn_number: room.turn_number + 1,
+      turn_started_at: nowIso(),
+      ...notice(`Hết 15s chọn câu — hệ thống tự chọn Câu ${randomTile} cho ${me?.name ?? 'Người chơi'}.${afkWarning}`, 'bad'),
+    },
+    players: [],
+    log: {
+      action: 'auto_pick',
+      message: `Hệ thống tự chọn Câu ${randomTile} cho ${me?.name ?? 'Người chơi'} (hết 15s)`,
+      tone: 'bad',
+    },
+  }
+}
+
+/**
+ * Rule: Leftover Question ("Câu hỏi cướp") — player clicks Buzz.
+ * First buzzer immediately gets 15s to answer; subsequent buzzers join the fallback queue (#2, #3...).
+ */
+export function buzzSteal(room: Room, players: Player[], actorId: string): EngineResult {
+  const meta = getRoundMeta(room)
+  const steal = meta.steal
+  if (!steal) throw new IllegalMove('Hiện không có câu hỏi cướp.')
+  if (meta.excludedPlayerIds.includes(actorId)) {
+    throw new IllegalMove('Bạn đã bị loại khỏi Round này.')
+  }
+  if (steal.failedIds.includes(actorId)) {
+    throw new IllegalMove('Bạn đã mất quyền cướp câu hỏi này.')
+  }
+  if (steal.activeResponderId === actorId || steal.queue.includes(actorId)) {
+    throw new IllegalMove('Bạn đã bấm cướp câu hỏi này rồi.')
+  }
+  const me = playerById(players, actorId)
+  if (!me) throw new IllegalMove('Không tìm thấy người chơi.')
+
+  // First buzzer claims immediate answer turn (15s)
+  if (!steal.activeResponderId) {
+    const nextMeta = {
+      ...meta,
+      steal: {
+        ...steal,
+        activeResponderId: actorId,
+        queue: [actorId, ...steal.queue.filter((id) => id !== actorId)],
+      },
+    }
+    return {
+      room: {
+        current_turn_player_id: actorId,
+        active_tile_id: steal.tileId,
+        turn_phase: 'answering',
+        correct_index: null,
+        last_choice: null,
+        pending_default_points: 0,
+        run_points: 0,
+        last_card: null,
+        reveal_at: null,
+        questions_json: withRoundMeta(room, nextMeta),
+        turn_number: room.turn_number + 1,
+        turn_started_at: nowIso(),
+        ...notice(`${me.name} bấm cướp nhanh nhất — có ${STEAL_ANSWER_SECONDS}s để trả lời Câu ${steal.tileId}!`, 'gold'),
+      },
+      players: [],
+      log: {
+        action: 'steal_buzz',
+        message: `${me.name} cướp được Câu ${steal.tileId}`,
+        tone: 'gold',
+      },
+    }
+  }
+
+  // Subsequent buzzers join the queue (#2, #3...) while #1 is answering
+  const nextQueue = [...steal.queue, actorId]
+  const nextMeta = {
+    ...meta,
+    steal: {
+      ...steal,
+      queue: nextQueue,
+    },
+  }
+  return {
+    room: {
+      questions_json: withRoundMeta(room, nextMeta),
+      turn_number: room.turn_number + 1,
+      ...notice(`${me.name} đã vào hàng chờ cướp (#${nextQueue.length}).`, 'info'),
+    },
+    players: [],
+    log: {
+      action: 'steal_queue',
+      message: `${me.name} vào hàng chờ cướp (#${nextQueue.length})`,
+      tone: 'info',
+    },
+  }
+}
+
+/**
+ * Rule: If nobody buzzes within 15s on a leftover question, cancel it and advance (ending Round if last).
+ */
+export function timeoutStealBuzz(room: Room, players: Player[]): EngineResult {
+  const meta = getRoundMeta(room)
+  const steal = meta.steal
+  if (!steal || steal.activeResponderId !== null || room.turn_phase !== 'selecting_tile') {
+    throw new IllegalMove('Không ở trạng thái chờ bấm cướp.')
+  }
+  const deadline = new Date(room.turn_started_at).getTime() + STEAL_BUZZ_SECONDS * 1000
+  if (Date.now() < deadline) {
+    throw new IllegalMove('Chưa hết 15 giây chờ cướp.')
+  }
+  const opened = room.opened_tiles.includes(steal.tileId)
+    ? room.opened_tiles
+    : [...room.opened_tiles, steal.tileId]
+
+  return advance(room, players, {
+    noticeText: `Hết 15s không ai bấm cướp — hủy Câu ${steal.tileId}.`,
+    tone: 'info',
+    room: { opened_tiles: opened },
+    log: {
+      action: 'steal_cancel',
+      message: `Hủy Câu ${steal.tileId} (không ai bấm cướp)`,
+      tone: 'info',
+    },
+  })
+}
+
+/** Helper: handle wrong answer or 15s timeout during a Câu hỏi cướp turn. */
+function handleStealFailure(room: Room, players: Player[], actorId: string, reason: 'wrong' | 'timeout'): EngineResult {
+  const meta = getRoundMeta(room)
+  const steal = meta.steal!
+  const me = playerById(players, actorId)
+  const nextFailed = steal.failedIds.includes(actorId) ? steal.failedIds : [...steal.failedIds, actorId]
+  const remainingQueue = steal.queue.filter((id) => !nextFailed.includes(id))
+  const ordered = [...players].sort((a, b) => a.turn_order - b.turn_order)
+  const activePlayers = ordered.filter((p) => !meta.excludedPlayerIds.includes(p.id))
+  const reasonLabel = reason === 'timeout' ? 'hết 15s' : 'trả lời sai'
+
+  // Pass immediately to next fastest buzzer in queue
+  if (remainingQueue.length > 0) {
+    const nextBuzzerId = remainingQueue[0]
+    const nextBuzzer = playerById(players, nextBuzzerId)
+    const nextMeta = {
+      ...meta,
+      steal: {
+        ...steal,
+        failedIds: nextFailed,
+        queue: remainingQueue,
+        activeResponderId: nextBuzzerId,
+      },
+    }
+    return {
+      room: {
+        current_turn_player_id: nextBuzzerId,
+        active_tile_id: steal.tileId,
+        turn_phase: 'answering',
+        correct_index: null,
+        reveal_at: null,
+        pending_default_points: 0,
+        run_points: 0,
+        questions_json: withRoundMeta(room, nextMeta),
+        turn_number: room.turn_number + 1,
+        turn_started_at: nowIso(),
+        ...notice(`${me?.name ?? 'Người chơi'} ${reasonLabel} — chuyển quyền cướp cho ${nextBuzzer?.name ?? 'người tiếp theo'} (${STEAL_ANSWER_SECONDS}s)!`, 'bad'),
+      },
+      players: [],
+      log: {
+        action: 'steal_pass',
+        message: `${me?.name ?? 'Người chơi'} ${reasonLabel}, chuyển cướp sang ${nextBuzzer?.name ?? '—'}`,
+        tone: 'bad',
+      },
+    }
+  }
+
+  // No one in queue yet: check if any other eligible player hasn't failed yet
+  const stillEligible = activePlayers.filter((p) => !nextFailed.includes(p.id))
+  if (stillEligible.length > 0) {
+    const nextMeta = {
+      ...meta,
+      steal: {
+        ...steal,
+        failedIds: nextFailed,
+        queue: [],
+        activeResponderId: null,
+        buzzStartedAt: nowIso(),
+      },
+    }
+    return {
+      room: {
+        current_turn_player_id: null,
+        active_tile_id: steal.tileId,
+        turn_phase: 'selecting_tile',
+        correct_index: null,
+        reveal_at: null,
+        pending_default_points: 0,
+        run_points: 0,
+        questions_json: withRoundMeta(room, nextMeta),
+        turn_number: room.turn_number + 1,
+        turn_started_at: nowIso(),
+        ...notice(`${me?.name ?? 'Người chơi'} ${reasonLabel} — mở lại 15s bấm cướp cho những người còn lại!`, 'info'),
+      },
+      players: [],
+      log: {
+        action: 'steal_reopen',
+        message: `${me?.name ?? 'Người chơi'} ${reasonLabel}, mở lại bấm cướp Câu ${steal.tileId}`,
+        tone: 'info',
+      },
+    }
+  }
+
+  // Everyone eligible failed -> cancel this leftover question and advance
+  const opened = room.opened_tiles.includes(steal.tileId)
+    ? room.opened_tiles
+    : [...room.opened_tiles, steal.tileId]
+  return advance(room, players, {
+    noticeText: `Không ai cướp thành công Câu ${steal.tileId} — hủy câu hỏi dư.`,
+    tone: 'bad',
+    room: { opened_tiles: opened },
+    log: {
+      action: 'steal_exhausted',
+      message: `Hủy Câu ${steal.tileId} (hết người cướp)`,
+      tone: 'bad',
+    },
+  })
+}
+
+/** Host removes a player who had >= 2 consecutive pick timeouts from the current Round (restored next Round). */
+export function excludePlayerFromRound(room: Room, players: Player[], targetPlayerId: string): EngineResult {
+  const meta = getRoundMeta(room)
+  const target = playerById(players, targetPlayerId)
+  if (!target) throw new IllegalMove('Không tìm thấy người chơi.')
+  if (meta.excludedPlayerIds.includes(targetPlayerId)) {
+    throw new IllegalMove(`${target.name} đã bị loại khỏi Round này rồi.`)
+  }
+  const nextExcluded = [...meta.excludedPlayerIds, targetPlayerId]
+  const nextMeta = { ...meta, excludedPlayerIds: nextExcluded }
+
+  const ordered = [...players].sort((a, b) => a.turn_order - b.turn_order)
+  const activePlayers = ordered.filter((p) => !nextExcluded.includes(p.id))
+
+  // If it is not currently this player's turn, just mark excluded
+  if (room.current_turn_player_id !== targetPlayerId) {
+    return {
+      room: {
+        questions_json: withRoundMeta(room, nextMeta),
+        turn_number: room.turn_number + 1,
+        ...notice(`Host đã loại ${target.name} khỏi Round hiện tại (sẽ chơi lại ở Round sau).`, 'info'),
+      },
+      players: [],
+      log: {
+        action: 'exclude_round',
+        message: `Host loại ${target.name} khỏi Round hiện tại`,
+        tone: 'info',
+      },
+    }
+  }
+
+  // If it IS currently their turn in selecting_tile (before opening a tile), pass turn or trigger steal
+  const roundMode = isPlayByRound(room)
+  const roundTiles = getCurrentRoundTiles(room, ordered.length)
+  const remainingInRound = roundTiles.filter((t) => !room.opened_tiles.includes(t))
+  const allActiveActed =
+    activePlayers.length > 0 && activePlayers.every((p) => nextMeta.actedPlayerIds.includes(p.id))
+
+  if (roundMode && remainingInRound.length > 0 && allActiveActed) {
+    const stealTileId = remainingInRound[0]
+    const stealMeta = {
+      ...nextMeta,
+      steal: {
+        tileId: stealTileId,
+        buzzStartedAt: nowIso(),
+        queue: [],
+        failedIds: [],
+        activeResponderId: null,
+      },
+    }
+    return {
+      room: {
+        current_turn_player_id: null,
+        active_tile_id: stealTileId,
+        turn_phase: 'selecting_tile',
+        correct_index: null,
+        reveal_at: null,
+        pending_default_points: 0,
+        run_points: 0,
+        questions_json: withRoundMeta(room, stealMeta),
+        turn_number: room.turn_number + 1,
+        turn_started_at: nowIso(),
+        ...notice(`Host loại ${target.name} khỏi Round — Câu ${stealTileId} chuyển thành Câu hỏi cướp!`, 'gold'),
+      },
+      players: [],
+      log: {
+        action: 'exclude_round',
+        message: `Host loại ${target.name} khỏi Round — mở Câu hỏi cướp ${stealTileId}`,
+        tone: 'gold',
+      },
+    }
+  }
+
+  const nextP = nextPlayer(activePlayers.length > 0 ? activePlayers : ordered, targetPlayerId)
+  return {
+    room: {
+      current_turn_player_id: nextP?.id ?? null,
+      active_tile_id: null,
+      turn_phase: 'selecting_tile',
+      correct_index: null,
+      reveal_at: null,
+      pending_default_points: 0,
+      run_points: 0,
+      questions_json: withRoundMeta(room, nextMeta),
+      turn_number: room.turn_number + 1,
+      turn_started_at: nowIso(),
+      ...notice(`Host loại ${target.name} khỏi Round — chuyển lượt sang ${nextP?.name ?? 'người kế tiếp'}.`, 'info'),
+    },
+    players: [],
+    log: {
+      action: 'exclude_round',
+      message: `Host loại ${target.name} khỏi Round hiện tại`,
       tone: 'info',
     },
   }
@@ -285,8 +739,12 @@ export function answerQuestion(
   const tileId = room.active_tile_id as number
   const opened = room.opened_tiles.includes(tileId) ? room.opened_tiles : [...room.opened_tiles, tileId]
 
-  // Rule 4: Trả lời sai → default = 0, không được rút, chuyển lượt sau khi hiện đáp án
+  // Rule 4: Trả lời sai → nếu đang Câu hỏi cướp thì chuyển người bấm nhanh tiếp theo; ngược lại mất lượt
   if (optionIndex !== question.correctIndex) {
+    const meta = getRoundMeta(room)
+    if (meta.steal?.activeResponderId === actorId) {
+      return handleStealFailure(room, players, actorId, 'wrong')
+    }
     return {
       room: {
         opened_tiles: opened,
@@ -339,9 +797,15 @@ export function timeoutQuestion(room: Room, players: Player[]): EngineResult {
   if (room.turn_phase !== 'answering' || room.reveal_at) {
     throw new IllegalMove('Không ở trạng thái đếm ngược câu hỏi.')
   }
-  const deadline = new Date(room.turn_started_at).getTime() + room.question_seconds * 1000
+  const meta = getRoundMeta(room)
+  const isStealAnswering = Boolean(meta.steal?.activeResponderId)
+  const limitSeconds = isStealAnswering ? STEAL_ANSWER_SECONDS : room.question_seconds
+  const deadline = new Date(room.turn_started_at).getTime() + limitSeconds * 1000
   if (Date.now() < deadline) {
     throw new IllegalMove('Chưa hết thời gian trả lời.')
+  }
+  if (isStealAnswering && meta.steal?.activeResponderId) {
+    return handleStealFailure(room, players, meta.steal.activeResponderId, 'timeout')
   }
   const question = getQuestion(room, room.active_tile_id)
   if (!question) throw new IllegalMove('Không tìm thấy câu hỏi của ô này.')
