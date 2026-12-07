@@ -208,7 +208,7 @@ function advance(
       const allActiveActed =
         activePlayers.length === 0 || activePlayers.every((p) => nextMeta.actedPlayerIds.includes(p.id))
 
-      if (remainingInRound.length > 0 && allActiveActed && activePlayers.length > 0) {
+      if (remainingInRound.length > 0 && allActiveActed && activePlayers.length >= 2) {
         // Leftover question -> Câu hỏi cướp!
         const stealTileId = remainingInRound[0]
         nextMeta = {
@@ -652,7 +652,7 @@ export function excludePlayerFromRound(room: Room, players: Player[], targetPlay
   const allActiveActed =
     activePlayers.length > 0 && activePlayers.every((p) => nextMeta.actedPlayerIds.includes(p.id))
 
-  if (roundMode && remainingInRound.length > 0 && allActiveActed) {
+  if (roundMode && remainingInRound.length > 0 && allActiveActed && activePlayers.length >= 2) {
     const stealTileId = remainingInRound[0]
     const stealMeta = {
       ...nextMeta,

@@ -1109,7 +1109,46 @@ export default function GameRoom({ mode = 'player' }: { mode?: 'player' | 'host'
               </div>
             ) : isStealBuzzing && activeSteal ? (
               /* -------- STATE 3B: LEFTOVER QUESTION -> CÂU HỎI CƯỚP (15s BUZZ WINDOW) -------- */
-              <div className="flex flex-col items-center gap-4 py-3 text-center">
+              <div className="relative flex flex-col items-center gap-4 py-3 text-center">
+                {isBurstOverlay && recentBurstCard ? (
+                  <div className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center rounded-[18px] bg-[#160830]/80 px-2 backdrop-blur-[2px]">
+                    <div className="relative flex min-h-[265px] w-full max-w-[520px] flex-col items-center justify-center px-10 py-9 text-center animate-[popIn_0.24s_ease-out] sm:min-h-[300px] sm:px-14">
+                      <img
+                        src={mascots.gameCardFrameNo}
+                        alt=""
+                        draggable={false}
+                        className="pointer-events-none absolute inset-0 h-full w-full object-fill drop-shadow-[0_12px_32px_rgba(0,0,0,0.65)]"
+                      />
+                      <div className="relative z-10 flex w-full flex-col items-center">
+                        <span className="font-display text-[26px] font-black tracking-wide text-[#ffcf40] [text-shadow:0_3px_0_#450a0a,0_0_20px_rgba(255,94,0,0.9)] sm:text-[36px]">
+                          NỔ! - MẤT LƯỢT
+                        </span>
+                        <p className="mt-1.5 font-display text-[14px] font-extrabold text-white [text-shadow:0_2px_5px_rgba(0,0,0,0.95)] sm:text-[17px]">
+                          {recentBurstCard.playerName} mất toàn bộ {recentBurstCard.lostPoints}đ vòng này.
+                        </p>
+                        <p className="font-display text-[14px] font-extrabold text-[#ffe4d6] [text-shadow:0_2px_5px_rgba(0,0,0,0.95)] sm:text-[17px]">
+                          Điểm vòng này về 0 — chuyển sang Câu hỏi cướp.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDismissedCardId(recentBurstCard.id)
+                            setRecentBurstCard(null)
+                          }}
+                          aria-label="Tiếp tục"
+                          className="mt-3 inline-flex cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 transition-transform hover:scale-[1.04] active:scale-[0.97]"
+                        >
+                          <img
+                            src={mascots.gameCardBtnContinue}
+                            alt="TIẾP TỤC"
+                            draggable={false}
+                            className="h-auto w-[180px] object-contain drop-shadow-[0_4px_14px_rgba(0,0,0,0.55)] sm:w-[205px]"
+                          />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="rounded-full border border-[#ffd966]/70 bg-[#3a1a78]/90 px-4 py-1 font-display text-[13px] font-extrabold uppercase tracking-wider text-[#ffea75]">
                   CÂU HỎI DƯ • CHẾ ĐỘ CƯỚP QUYỀN TRẢ LỜI
                 </div>
